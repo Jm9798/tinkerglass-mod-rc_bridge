@@ -1,0 +1,13 @@
+{
+  "$comment": "Goggles 3 UWE5622 BLE bootstrap. The stock boot leaves this module unloaded; RC Bridge brings it up in RAM on demand.",
+  "bluetooth": {
+    "module": "/system/lib/modules/sprdbt_tty.ko",
+    "module_name": "sprdbt_tty",
+    "insmod": "/system/bin/insmod",
+    "rfkill_dir": "/sys/class/rfkill",
+    "hciattach": "/system/bin/hciattach",
+    "tty": "/dev/ttyBT0",
+    "hciconfig": "/system/bin/hciconfig",
+    "btmgmt": "/system/xbin/btmgmt"
+  }
+}

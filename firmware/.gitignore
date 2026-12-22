@@ -1,0 +1,12 @@
+# Build output (regenerate with ./build.sh)
+out/
+
+# Compiled standalone utilities
+flasher/fast_flash
+host/rc_inject
+
+# Local dumps and private headers must never be committed
+*.fw.sig
+*unsign*.bin
+*_local.h
+factory_dumps/

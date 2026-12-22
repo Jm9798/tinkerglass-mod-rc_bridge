@@ -1,0 +1,36 @@
+{
+  "schema": 3,
+  "id": "rc_bridge",
+  "name": "RC Bridge",
+  "version": "0.3.2",
+  "sdk": "^1.1.0",
+  "platforms": { "zv902": "1.0.1600" },
+  "summary": "Bridge BLE or USB HID controllers to DJI O4/O3 air units and Avata 2.",
+  "description": "Connect a BLE HID or USB OTG HID controller (such as an ELRS radio), customize per-controller channel mappings, and relay low-latency stick and switch frames to O4/O3 SBUS air units or Avata 2. Requires flashing custom firmware onto the goggles' on-board Nordic nRF52810 RC radio co-processor, which disables stock DJI remotes (FPV RC 3 / Motion 3) until stock goggles firmware is restored via DJI Assistant 2 Refresh.",
+  "authors": [{ "name": "Jm9798", "github": "https://github.com/Jm9798" }],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge",
+    "issues": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge/issues"
+  },
+  "maturity": "alpha",
+  "default": false,
+  "requires": { "core.menu": "^1.0.0", "core.display": "^1.0.0" },
+  "capabilities": [
+    "connects to a Bluetooth LE HID or USB OTG HID controller",
+    "flashes custom firmware onto the goggles' on-board nRF52810 RC radio co-processor when requested (disables stock DJI remotes until stock firmware is refreshed via DJI Assistant 2)",
+    "runs a separate relay program only while RC takeover is switched on, including in live view",
+    "draws a live channel display and reads goggles buttons while open"
+  ],
+  "build": {
+    "bins": {
+      "rc_bridge": { "src": ["src/ui/*.c", "src/shared/ble_radio.c", "src/shared/channels.c", "src/shared/config.c", "src/shared/input.c", "src/shared/usb_input.c", "src/shared/nrf_link.c", "src/shared/s2_codec.c"], "include": ["src/shared", "src/relay"], "use": ["ui"] },
+      "rc_relay": { "src": ["src/relay/*.c", "src/shared/*.c"], "include": ["src/shared"], "use": ["ui"] },
+      "rc_flash": { "src": ["firmware/flasher/fast_flash.c"], "libs": ["dl"] }
+    }
+  },
+  "assets": ["assets/icon.rgba", "assets/nrf_fw.bin", "assets/nrf_fw.bin.md5"],
+  "menu": [
+    { "label": "RC Bridge", "subtitle": "BLE / USB RC to O4 & Avata", "icon": "assets/icon.rgba", "run": "rc_bridge", "priority": 710, "kind": "app", "page_label": "Open" }
+  ]
+}

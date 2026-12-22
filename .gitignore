@@ -1,0 +1,9 @@
+# Local overrides and build artifacts — never commit
+*_local.h
+*.fw.sig
+*unsign*.bin
+out/
+scratch/
+*.log
+*.png
+.DS_Store
