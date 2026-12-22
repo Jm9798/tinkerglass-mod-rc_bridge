@@ -319,8 +319,8 @@ static void job_finished(app *a, rc_job_kind kind) {
         a->fw_state = job->ok ? RC_FW_OK : RC_FW_FAILED;
         if (job->ok) {
             snprintf(a->fw_version, sizeof a->fw_version, "Reboot goggles");
-            notify(a, "Firmware installed",
-                   "Image transfer completed. Power-cycle the goggles to boot the new RC firmware.");
+            notify(a, "Firmware installed - Reboot required",
+                   "Flash complete! Power off the goggles and turn them back on to boot the new RC firmware.");
         } else {
             a->fw_version[0] = '\0';
             notify(a, "Firmware install failed",
@@ -447,8 +447,9 @@ static void install_firmware(app *a) {
     (void)tg_ui_present(a->ui);
     bool have = a->fw_state == RC_FW_OK;
     int confirm = tg_ui_dialog(a->ui, have ? "Update RC firmware?" : "Install RC firmware?",
-        "Experimental: flashes the goggles' nRF52810 RC radio. Stock DJI remotes will stop "
-        "working until restored via DJI Assistant 2. Flashing carries brick risk; use only disarmed.",
+        "Experimental: flashes nRF52810 RC radio (~15-30s). Do NOT power off while flashing, "
+        "then power-cycle goggles after completion. Stock DJI remotes stop working until "
+        "restored via DJI Assistant 2 (brick risk; aircraft must be disarmed).",
         have ? "Update" : "Install", "Cancel", 1);
     if (confirm < 0) a->leave = true;
     else if (confirm == 1) start_job(a, JOB_FW_INSTALL);

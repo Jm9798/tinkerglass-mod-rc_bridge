@@ -89,7 +89,8 @@ bool rc_job_owns_input(const rc_job *job) {
 }
 
 const char *rc_job_title(rc_job_kind kind) {
-    return kind == JOB_FW_CHECK || kind == JOB_FW_INSTALL ? "RC takeover" : "Bluetooth";
+    if (kind == JOB_FW_INSTALL) return "Installing RC firmware";
+    return kind == JOB_FW_CHECK ? "RC takeover" : "Bluetooth";
 }
 
 const char *rc_job_text(rc_job_kind kind) {
@@ -100,7 +101,7 @@ const char *rc_job_text(rc_job_kind kind) {
     case JOB_CONNECT:    return "Connecting to controller...";
     case JOB_FW_PROBE:
     case JOB_FW_CHECK:   return "Checking the RC firmware...";
-    case JOB_FW_INSTALL: return "Flashing the RC firmware; the radio restarts briefly.";
+    case JOB_FW_INSTALL: return "Flashing nRF52810 (~15-30s). Do not power off; reboot goggles when done.";
     case JOB_NONE:       break;
     }
     return "";

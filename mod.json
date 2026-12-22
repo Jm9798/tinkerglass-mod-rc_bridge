@@ -2,7 +2,7 @@
   "schema": 3,
   "id": "rc_bridge",
   "name": "RC Bridge",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "sdk": "^1.1.0",
   "platforms": { "zv902": "1.0.1600" },
   "summary": "Bridge BLE or USB HID controllers to DJI O4/O3 air units and Avata 2.",
