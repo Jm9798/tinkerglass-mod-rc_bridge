@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "../rc_commands.h"
+#include "../../src/shared/duss_diag.h"
 
 #define HDR 0x14
 #define NEED_ACK 0x0040
@@ -26,7 +27,6 @@
 #define RT_SZ 0x810
 #define A1_SZ 0x778
 #define A2_SZ 0x3bc
-#define HOST_TEST_DIAG 0x1e07
 #define GFSK 0x0e03
 
 typedef struct __attribute__((packed)) {
@@ -73,12 +73,30 @@ static int init_duss(void){
     static uint8_t rt[RT_SZ],a1[A1_SZ],a2[A2_SZ]; uint16_t host=0; memset(rt,0,sizeof rt);
     r=api.rt_create(cfg,"test","diag",&host,rt);
     if(r){fprintf(stderr,"rt %d\n",r);return -1;}
+    if (host != RC_DIAG_HOST) {
+        fprintf(stderr, "Unexpected test/diag host 0x%04x\n", host);
+        api.rt_destroy(rt);
+        return -1;
+    }
     r=api.cl_create(rt,host,a1,a2,NULL,&g_cl);
     if(!r) r=api.cl_start(g_cl);
     api.rt_destroy(rt);
     if(r){fprintf(stderr,"client %d (host0x%x)\n",r,host);return -1;}
     return 0;
 }
+
+static int open_diag(void) {
+    rc_diag_status status = rc_diag_check();
+    if (status == RC_DIAG_OK) {
+        int result = init_duss();
+        status = rc_diag_verify_owner();
+        if (result < 0 && status != RC_DIAG_BUSY) status = RC_DIAG_ERROR;
+    }
+    if (status != RC_DIAG_OK)
+        fprintf(stderr, "%s. No radio commands sent.\n", rc_diag_problem(status));
+    return status;
+}
+
 // 发一条(单次),返回响应状态字节,失败 -1
 static int cmd1(uint8_t id,const uint8_t*d,uint32_t len){
     uint8_t buf[HDR+256],resp[HDR+1024]; uint32_t rl=sizeof resp;
@@ -168,7 +186,7 @@ static int verify_digest(const uint8_t *fw, size_t size, const char *hex, uint8_
            got == 32 && !strncasecmp(actual, hex, 32) ? 0 : -1;
 }
 
-/* Return 0 (and print version) for custom RCBR/* firmware, 2 (and print "Stock")
+/* Return 0 (and print version) for custom RCBR firmware, 2 (and print "Stock")
  * for stock nRF firmware, or 1 if neither responded (e.g. sitting in DFU). */
 static int probe_firmware(void) {
     uint8_t buf[HDR] = {0}, resp[HDR + 64] = {0};
@@ -223,8 +241,8 @@ static void request_custom_dfu(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--probe") == 0) {
-        if (init_duss() < 0) return 1;
-        return probe_firmware();
+        int status = open_diag();
+        return status ? status : probe_firmware();
     }
     if (argc != 3) return 1;
     static uint8_t fw[0x22000];
@@ -239,7 +257,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid image size or MD5 verification failed\n");
         return 1;
     }
-    if (init_duss() < 0) return 1;
+    int status = open_diag();
+    if (status) return status;
     request_custom_dfu();
     return transfer(fw, (uint32_t)size, digest);
 }

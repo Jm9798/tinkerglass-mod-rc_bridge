@@ -48,5 +48,12 @@ int main(void) {
     assert(rc_nrf_link_probe(&link) && strcmp(link.version, RC_PROBE_REPLY) == 0);
     for (response = TIMEOUT; response <= WRONG_VERSION; ++response)
         assert(!rc_nrf_link_probe(&link));
+    /* Reopening a cached client must not mistake our own socket for a conflict. */
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    assert(fd >= 0 && bind(fd, (const struct sockaddr *)&rc_diag_addr, RC_DIAG_LEN) == 0);
+    assert(!rc_nrf_link_open(&link) && link.diag == RC_DIAG_BUSY);
+    g_duss_client = &api;
+    assert(rc_nrf_link_open(&link) && link.diag == RC_DIAG_OK && link.client == &api);
+    close(fd);
     puts("RC message bounds and firmware probe OK");
 }

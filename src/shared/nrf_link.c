@@ -63,6 +63,11 @@ bool rc_nrf_link_open(rc_nrf_link *link) {
         link->ready = true;
         return true;
     }
+    link->diag = rc_diag_check();
+    if (link->diag != RC_DIAG_OK) {
+        tgc_log('W', "rc_bridge", "nrf_link: %s", rc_diag_problem(link->diag));
+        return false;
+    }
     if (!load_api()) return false;
     static uint8_t sk[SKETCH_SZ]; const char *cfg = api.cfg_name();
     memset(sk, 0, sizeof sk);
@@ -77,11 +82,22 @@ bool rc_nrf_link_open(rc_nrf_link *link) {
     static uint8_t rt[RT_SZ], a1[A1_SZ], a2[A2_SZ]; uint16_t host = 0; memset(rt, 0, sizeof rt);
     r = api.rt_create(cfg, "test", "diag", &host, rt);
     if (r) { tgc_log('E', "rc_bridge", "nrf_link: route %d", r); return false; }
+    if (host != RC_DIAG_HOST) {
+        api.rt_destroy(rt);
+        link->diag = RC_DIAG_ERROR;
+        tgc_log('E', "rc_bridge", "nrf_link: unexpected test/diag host 0x%04x", host);
+        return false;
+    }
     void *cl = NULL;
     r = api.cl_create(rt, host, a1, a2, NULL, &cl);
     if (!r) r = api.cl_start(cl);
     api.rt_destroy(rt);
     if (r) { tgc_log('E', "rc_bridge", "nrf_link: client %d", r); return false; }
+    link->diag = rc_diag_verify_owner();
+    if (link->diag != RC_DIAG_OK) {
+        tgc_log('W', "rc_bridge", "nrf_link: %s", rc_diag_problem(link->diag));
+        return false;
+    }
     g_duss_client = cl;
     link->client = cl;
     link->ready = true;
@@ -193,6 +209,8 @@ static rc_nrf_probe_status probe_isolated_once(char *ver_out, size_t ver_sz) {
             snprintf(ver_out, ver_sz, "%s", found_ver);
         return RC_PROBE_CUSTOM;
     }
+    if (code == RC_DIAG_BUSY) return RC_PROBE_BUSY;
+    if (code == RC_DIAG_ERROR) return RC_PROBE_DIAG_ERROR;
     return code == 2 ? RC_PROBE_STOCK : RC_PROBE_NONE;
 }
 
@@ -273,8 +291,10 @@ int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
     pid_t waited;
     do { waited = waitpid(pid, &st, 0); } while (waited < 0 && errno == EINTR);
     if (waited != pid) return -1;
-    int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    if (code == RC_DIAG_BUSY || code == RC_DIAG_ERROR) return code;
+    int ok = code == 0;
     tgc_log(ok ? 'I' : 'E', "rc_bridge", "nrf_link: flash %s (exit %d)",
-            ok ? "OK" : "FAILED", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+            ok ? "OK" : "FAILED", code);
     return ok ? 0 : -1;
 }
