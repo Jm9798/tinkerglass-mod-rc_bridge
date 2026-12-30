@@ -34,11 +34,11 @@ static void text_right(tg_ui *ui, int font, int right, int y, const char *s, uin
 /* Word-wrapped text; returns the y below the last line. A zero color only measures. */
 static int text_wrap(tg_ui *ui, int font, int x, int y, int width, const char *s, uint32_t color) {
     int lh = tg_ui_line_height(ui, font);
-    char buf[256], out[256] = "";
+    char buf[384], out[384] = "";
     snprintf(buf, sizeof buf, "%s", s);
     char *save = NULL;
     for (char *word = strtok_r(buf, " ", &save); word; word = strtok_r(NULL, " ", &save)) {
-        char next[256];
+        char next[384];
         snprintf(next, sizeof next, "%s%s%s", out, out[0] ? " " : "", word);
         if (out[0] && tg_ui_text_width(ui, font, next) > width) {
             if (color) tg_ui_text(ui, font, x, y, out, color);
@@ -74,6 +74,20 @@ static void focus_ring(tg_ui *ui, int x, int y, int w, int h, int r, bool learni
 
 /* ---- header and switches ---------------------------------------------------- */
 
+enum { HELP_PILL_W = 116, HELP_PILL_GAP = 12 };
+
+static void help_pill(tg_ui *ui, const rc_view_state *st) {
+    bool focused = st->focus == RC_FOCUS_HELP;
+    int x = RIGHT - HELP_PILL_W, y = CARD_Y + 30, h = 44;
+    tg_ui_rect(ui, x, y, HELP_PILL_W, h, 12, focused ? panel : row_bg);
+    if (focused) focus_ring(ui, x, y, HELP_PILL_W, h, 12, false);
+    else tg_ui_outline(ui, x, y, HELP_PILL_W, h, 12, 2, line);
+    const char *label = "? Help";
+    int tw = tg_ui_text_width(ui, TG_FONT_SMALL, label);
+    tg_ui_text(ui, TG_FONT_SMALL, x + (HELP_PILL_W - tw) / 2, y + 8, label,
+               focused ? accent : white);
+}
+
 static void tx_badge(tg_ui *ui, const rc_view_state *st) {
     char text[96];
     const char *state;
@@ -95,7 +109,8 @@ static void tx_badge(tg_ui *ui, const rc_view_state *st) {
         snprintf(text, sizeof text, "%s   TX %" PRIu64, state, st->sent);
     else
         snprintf(text, sizeof text, "%s", state);
-    int w = tg_ui_text_width(ui, TG_FONT_SMALL, text) + 32, x = RIGHT - w, y = CARD_Y + 30;
+    int w = tg_ui_text_width(ui, TG_FONT_SMALL, text) + 32;
+    int x = RIGHT - HELP_PILL_W - HELP_PILL_GAP - w, y = CARD_Y + 30;
     tg_ui_rect(ui, x, y, w, 44, 12, panel);
     tg_ui_outline(ui, x, y, w, 44, 12, 2, color == muted ? line : color);
     tg_ui_text(ui, TG_FONT_SMALL, x + 16, y + 8, text, color);
@@ -139,7 +154,15 @@ static void draw_switch(tg_ui *ui, const rc_view_state *st, rc_switch which, int
                      (st->fw_version && st->fw_version[0]) ? st->fw_version : "Installed");
             color = accent;
         }
-        else if (st->fw_state == RC_FW_STOCK) { snprintf(value, sizeof value, "Stock fw"); color = muted; }
+        else if (st->fw_state == RC_FW_STOCK) {
+            if (st->fw_version && st->fw_version[0]) {
+                snprintf(value, sizeof value, "%s", st->fw_version);
+                color = warn;
+            } else {
+                snprintf(value, sizeof value, "Stock fw");
+                color = muted;
+            }
+        }
         else if (st->fw_state == RC_FW_FAILED) { snprintf(value, sizeof value, "Install failed"); color = danger; }
         else { snprintf(value, sizeof value, "DFU / None"); color = warn; }
         break;
@@ -402,6 +425,7 @@ void rc_view_main(tg_ui *ui, const rc_view_state *st) {
     tg_ui_outline(ui, CARD_X, CARD_Y, CARD_W, CARD_H, 28, 2, line);
     tg_ui_text(ui, TG_FONT_TITLE, LEFT, CARD_Y + 20, "RC Bridge", white);
     tx_badge(ui, st);
+    help_pill(ui, st);
 
     enum { GAP = 14, SW_MODE = 120, SW_BT = 150, SW_FW = 215, SW_TAKEOVER = 175, SW_RESET = 135 };
     int sw_controller = RIGHT - LEFT - SW_MODE - SW_BT - SW_FW - SW_TAKEOVER - SW_RESET - 5 * GAP;
@@ -426,9 +450,11 @@ void rc_view_main(tg_ui *ui, const rc_view_state *st) {
 
     const char *hint;
     if (st->learning >= 0) hint = "Move the control on your radio    Back: cancel";
+    else if (st->focus == RC_FOCUS_HELP)
+        hint = "OK: open User Guide   Down: back to switches   Back: close";
     else if (st->focus == RC_FOCUS_SWITCHES)
-        hint = st->takeover_on ? "Left/Right: choose   OK: switch   Down: channels   Back: live view, keep relaying"
-                               : "Left/Right: choose   OK: switch or open   Down: channels   Back: close";
+        hint = st->takeover_on ? "Up: Help   Left/Right: choose   OK: switch   Down: channels   Back: live view"
+                               : "Up: Help   Left/Right: choose   OK: switch or open   Down: channels   Back: close";
     else if (st->takeover_on)
         hint = "Up/Down: move   Channels locked while RC takeover is ON   Back: live view";
     else if (st->cell == RC_CELL_INPUT)
@@ -540,4 +566,189 @@ void rc_view_devices(tg_ui *ui, const rc_view_state *st, const rc_ble_device *fo
         text_right(ui, TG_FONT_SMALL, X + W - 40, Y + 40, page, muted);
     }
     tg_ui_text(ui, TG_FONT_SMALL, X + 40, Y + H - 56, "Up/Down: move    OK: choose    Back: close", dim_text);
+}
+
+void rc_view_fw_menu(tg_ui *ui, const rc_view_state *st, const rc_stock_fw_info *stock,
+                     int selected) {
+    enum { W = 1200, X = (TG_UI_W - W) / 2, Y = 260, H = 460, ROW = 104, FIRST = Y + 150 };
+    backdrop(ui);
+    tg_ui_rect(ui, X, Y, W, H, 24, panel);
+    tg_ui_outline(ui, X, Y, W, H, 24, 2, line);
+    tg_ui_text(ui, TG_FONT_STRONG, X + 40, Y + 32, "Radio firmware (nRF52810)", white);
+    char sub[128];
+    snprintf(sub, sizeof sub, "Current: %s   |   Local stock backup: v%s (%u B)",
+             st->fw_state == RC_FW_OK && st->fw_version && st->fw_version[0] ? st->fw_version
+             : (st->fw_state == RC_FW_STOCK ? "Stock fw" : "DFU / None"),
+             stock->version[0] ? stock->version : "unknown", stock->raw_size);
+    tg_ui_text(ui, TG_FONT_SMALL, X + 40, Y + 86, sub, muted);
+
+    bool have = st->fw_state == RC_FW_OK;
+    const char *labels[2] = {
+        "Restore stock DJI radio firmware",
+        have ? "Update / reinstall RC Bridge firmware" : "Install RC Bridge firmware",
+    };
+    char detail0[128];
+    snprintf(detail0, sizeof detail0,
+             "Flash verified on-device stock v%s to re-enable DJI RC3 / Motion 3 (~40-60s)",
+             stock->version[0] ? stock->version : "stock");
+    const char *details[2] = {
+        detail0,
+        "Flash custom RCBR/2.5 firmware for BLE / USB HID controllers (~15-30s)",
+    };
+    const char *tags[2] = {
+        stock->from_cache ? "Cache" : "System",
+        have ? "RCBR/2.5" : "Install",
+    };
+
+    for (int i = 0; i < 2; ++i) {
+        int y = FIRST + i * ROW;
+        if (i == selected) {
+            tg_ui_rect(ui, X + 24, y - 8, W - 48, ROW - 12, 14, row_bg);
+            focus_ring(ui, X + 24, y - 8, W - 48, ROW - 12, 14, false);
+        }
+        tg_ui_text(ui, TG_FONT_BODY, X + 50, y, labels[i], white);
+        tg_ui_text(ui, TG_FONT_SMALL, X + 50, y + 40, details[i], muted);
+        text_right(ui, TG_FONT_SMALL, X + W - 50, y + 8, tags[i], i == selected ? accent : muted);
+    }
+    tg_ui_text(ui, TG_FONT_SMALL, X + 40, Y + H - 56, "Up/Down: move    OK: choose    Back: close", dim_text);
+}
+
+typedef struct {
+    const char *heading;
+    const char *body;
+} rc_help_item;
+
+typedef struct {
+    const char *tab;
+    const char *title;
+    rc_help_item items[4];
+    int count;
+} rc_help_page;
+
+void rc_view_help(tg_ui *ui, int page) {
+    static const rc_help_page pages[RC_HELP_PAGES] = {
+        {
+            .tab = "1. Start",
+            .title = "Quick Start - First-Time Setup",
+            .count = 4,
+            .items = {
+                {"1. Install RC firmware & cold-reboot goggles (one-time)",
+                 "Select Firmware to flash RCBR/2.5 (~15-30s, do NOT power off). When done, fully power off and turn goggles back on."},
+                {"2. Connect your radio (BLE or USB)",
+                 "Pick Mode (BLE or USB), then open Controller to scan/connect your EdgeTX / ELRS radio."},
+                {"3. Verify sticks & map channels (remove props first!)",
+                 "Move sticks and switches to check the Mode 2 pads and CH1-13 bars. Press Down to learn inputs or flip directions."},
+                {"4. Enable RC takeover & fly",
+                 "Switch RC takeover to ON, then press Back to return to live view - rc_relay keeps running in the background."},
+            },
+        },
+        {
+            .tab = "2. BLE & USB",
+            .title = "Connecting Your Radio (BLE & USB OTG)",
+            .count = 4,
+            .items = {
+                {"Bluetooth LE (wireless, ~20 ms latency)",
+                 "On EdgeTX / OpenTX open SYS -> ExpressLRS -> BLE Joystick and turn it ON. Set Mode = BLE, Bluetooth = ON, then Controller -> Scan."},
+                {"USB OTG (wired, ~14.5 ms - matches stock RC3)",
+                 "Set Mode = USB (Bluetooth turns off automatically) and plug your radio into the goggles' USB-C port with a data cable."},
+                {"USB not detected? Fix goggles USB / OTG setting first!",
+                 "Power off, hold BACK while powering on to boot stock UI (skip TinkerGlass), open goggles USB settings and turn OTG OFF, then reboot."},
+                {"Recommended EdgeTX USB setting & saved profiles",
+                 "Set EdgeTX default USB Mode to Joystick (not Ask) for ~1s cable-bump reconnect. Mappings save separately per BLE/USB radio."},
+            },
+        },
+        {
+            .tab = "3. O4 / SBUS",
+            .title = "Channel Mapping & O4 / O3 Air Units (Betaflight)",
+            .count = 4,
+            .items = {
+                {"Automatic aircraft protocol detection",
+                 "O4 / O4 Pro / O3 Air Units auto-select SBUS Mode 4 (987..1500..2012 us). Avata 2 and Neo auto-select native RC3 Mode 3."},
+                {"How to bind & flip channels",
+                 "Press Down from the switch row to enter CH1-13 + Dial / Pause / Record. Left/Right selects Input (OK to learn) or Direction (OK to flip)."},
+                {"O4 / Betaflight channels & head tracking",
+                 "CH1-4 are AETR sticks and CH5-13 map to SBUS AUX1-9 (arm, modes, beeper). Goggles head tracking uses CH14-16 with no conflict."},
+                {"Bench safety & failsafe",
+                 "Always remove propellers before testing arming or switches. Disconnecting the radio stops output at once to trigger FC failsafe / RTH."},
+            },
+        },
+        {
+            .tab = "4. Avata / RC3",
+            .title = "RC3 Exclusive Channels (Avata 2 / Neo)",
+            .count = 4,
+            .items = {
+                {"Must bind first - matches native DJI FPV RC3 controls",
+                 "RC3-specific channels stay inactive until mapped to your radio. Press patterns (short press, double-press, long-hold) match stock RC3."},
+                {"CH5 (Flight Mode) & CH6 (Start / Stop motors)",
+                 "Map CH5 to a 3-pos switch for N / S / M mode. Map CH6 to a momentary button: in M mode, DOUBLE-PRESS to arm or stop motors."},
+                {"Pause / RTH & Record (momentary buttons)",
+                 "Pause / RTH: SHORT PRESS for emergency brake/hover, LONG HOLD (2s) for RTH. Record: each SHORT PRESS toggles video recording on/off."},
+                {"Dial (Gimbal), CH10 (C1) & CH11 (Right 3-pos)",
+                 "Map Dial to a wheel/slider for smooth gimbal tilt (unmapped stays centered). CH10 = C1 short press; CH11 = right 3-pos switch."},
+            },
+        },
+        {
+            .tab = "5. Restore",
+            .title = "Restoring Stock Remotes & Troubleshooting",
+            .count = 4,
+            .items = {
+                {"In-app stock restore (no PC, keeps TinkerGlass)",
+                 "Switch RC takeover OFF, open Firmware -> Restore stock DJI radio firmware (~40-60s), then power-cycle goggles. No re-pairing needed."},
+                {"Fallback restore via DJI Assistant 2 (PC)",
+                 "Power off, hold BACK while powering on to enter stock USB mode, then connect to a PC and click Refresh in DJI Assistant 2."},
+                {"DFU / None after flash, or Betaflight sticks not moving",
+                 "Cold power-cycle goggles after any radio flash. For Betaflight, verify RC takeover = ON, badge says Sending O4/O3, and SBUS UART is set."},
+                {"Hardware safety lock (Goggles 3 zv902 only)",
+                 "To prevent bricking untested models, custom radio flashing and in-app stock restore are strictly locked to verified Goggles 3 (zv902)."},
+            },
+        },
+    };
+
+    if (page < 0) page = 0;
+    if (page >= RC_HELP_PAGES) page = RC_HELP_PAGES - 1;
+    const rc_help_page *p = &pages[page];
+
+    enum { W = 1200, X = (TG_UI_W - W) / 2, Y = 90, H = 900, PAD = 40 };
+    backdrop(ui);
+    tg_ui_rect(ui, X, Y, W, H, 24, panel);
+    tg_ui_outline(ui, X, Y, W, H, 24, 2, line);
+
+    tg_ui_text(ui, TG_FONT_STRONG, X + PAD, Y + 26, p->title, white);
+    char pnum[24];
+    snprintf(pnum, sizeof pnum, "Page %d / %d", page + 1, RC_HELP_PAGES);
+    text_right(ui, TG_FONT_SMALL, X + W - PAD, Y + 32, pnum, accent);
+
+    /* Top page tabs. */
+    int tab_gap = 10;
+    int tab_w = (W - 2 * PAD - (RC_HELP_PAGES - 1) * tab_gap) / RC_HELP_PAGES;
+    int tab_y = Y + 82;
+    int tab_h = 46;
+    for (int i = 0; i < RC_HELP_PAGES; ++i) {
+        int tx = X + PAD + i * (tab_w + tab_gap);
+        bool active = i == page;
+        tg_ui_rect(ui, tx, tab_y, tab_w, tab_h, 10, active ? row_bg : well);
+        tg_ui_outline(ui, tx, tab_y, tab_w, tab_h, 10, active ? 2 : 1, active ? accent : line);
+        int tw = tg_ui_text_width(ui, TG_FONT_SMALL, pages[i].tab);
+        int th = tg_ui_line_height(ui, TG_FONT_SMALL);
+        tg_ui_text(ui, TG_FONT_SMALL, tx + (tab_w - tw) / 2, tab_y + (tab_h - th) / 2,
+                   pages[i].tab, active ? accent : muted);
+    }
+
+    tg_ui_rect(ui, X + PAD, tab_y + tab_h + 14, W - 2 * PAD, 2, 0, line);
+
+    int y = tab_y + tab_h + 30;
+    int body_w = W - 2 * PAD - 28;
+    int h_heading = tg_ui_line_height(ui, TG_FONT_SMALL);
+    for (int i = 0; i < p->count; ++i) {
+        int h_body = text_wrap(ui, TG_FONT_SMALL, 0, 0, body_w, p->items[i].body, 0);
+        int box_h = 12 + h_heading + 4 + h_body + 12;
+        tg_ui_rect(ui, X + PAD, y, W - 2 * PAD, box_h, 12, row_bg);
+        tg_ui_text(ui, TG_FONT_SMALL, X + PAD + 14, y + 10, p->items[i].heading, accent);
+        (void)text_wrap(ui, TG_FONT_SMALL, X + PAD + 14, y + 10 + h_heading + 4,
+                        body_w, p->items[i].body, muted);
+        y += box_h + 14;
+    }
+
+    tg_ui_text(ui, TG_FONT_SMALL, X + PAD, Y + H - 52,
+               "Left/Right or Up/Down: switch page    OK: next page    Back: close", dim_text);
 }

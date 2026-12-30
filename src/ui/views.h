@@ -9,11 +9,11 @@
 #include "config.h"
 #include "input.h"
 #include "sender.h"
+#include "stock_fw.h"
 #include "tg_ui.h"
 
-/* One page: a row of switches on top, then the 13 SBUS channels. The cursor is a row:
- * RC_FOCUS_SWITCHES or 1 + output channel. */
-enum { RC_FOCUS_SWITCHES = 0, RC_FOCUS_ROWS = 1 + RC_OUT_CHANNELS };
+/* One page: optional header Help pill (-1), a row of 6 switches (0), then the 13 SBUS channels (1..13). */
+enum { RC_FOCUS_HELP = -1, RC_FOCUS_SWITCHES = 0, RC_FOCUS_ROWS = 1 + RC_OUT_CHANNELS };
 /* A channel row has two cells: OK on Input learns it, OK on Direction flips it. */
 typedef enum { RC_CELL_INPUT, RC_CELL_DIRECTION } rc_cell;
 typedef enum { RC_SWITCH_MODE, RC_SWITCH_BLUETOOTH, RC_SWITCH_CONTROLLER, RC_SWITCH_FIRMWARE, RC_SWITCH_TAKEOVER, RC_SWITCH_RESET, RC_SWITCH_COUNT } rc_switch;
@@ -59,5 +59,9 @@ enum { RC_DEV_ENTRIES = RC_MAX_DEVICES + 4 };
 int rc_dev_entries(const rc_view_state *st, int found_count, rc_dev_entry out[RC_DEV_ENTRIES]);
 void rc_view_devices(tg_ui *ui, const rc_view_state *st, const rc_ble_device *found,
                      int found_count, bool scanned, int selected);
+void rc_view_fw_menu(tg_ui *ui, const rc_view_state *st, const rc_stock_fw_info *stock,
+                     int selected);
+enum { RC_HELP_PAGES = 5 };
+void rc_view_help(tg_ui *ui, int page);
 
 #endif

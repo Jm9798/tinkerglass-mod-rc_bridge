@@ -32,5 +32,27 @@ int main(void) {
         assert((transfer(data, sizeof data, digest) == 0) == (fail == 6));
         assert(stage == fail);
     }
-    puts("Flasher digest and fail-stop stages OK");
+
+    /* Platform guard: allow Goggles 3 (zv902), block N3 (zv300) and unknown hardware. */
+    char detected[48];
+    assert(setenv("RC_TEST_DEVICE_PROP", "e3t_zv902", 1) == 0);
+    assert(rc_platform_flash_allowed(detected, sizeof detected) && strcmp(detected, "zv902") == 0);
+    assert(setenv("RC_TEST_DEVICE_PROP", "e3t_zv300", 1) == 0);
+    assert(!rc_platform_flash_allowed(detected, sizeof detected) && strcmp(detected, "zv300") == 0);
+    assert(setenv("RC_TEST_DEVICE_PROP", "other_board", 1) == 0);
+    assert(!rc_platform_flash_allowed(detected, sizeof detected));
+    assert(setenv("RC_TEST_DEVICE_PROP", "", 1) == 0);
+    assert(!rc_platform_flash_allowed(detected, sizeof detected));
+
+    /* Radio hardware version string guard: allow zv902 gfsk, block zv300 gfsk or other gfsk. */
+    const uint8_t g3_ver[] = "\x00\x00" "zv902 gfsk v00\x00\x00\x00\x00\x00\x00\x54\x00\x00\x30";
+    const uint8_t n3_ver[] = "\x00\x00" "zv300 gfsk v00\x00\x00\x00\x00\x00\x00\x2f\x07\x00\x30";
+    const uint8_t unk_ver[] = "\x00\x00" "zv999 gfsk v00\x00\x00";
+    const uint8_t rcbr_ver[] = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    assert(rc_radio_hw_allowed(g3_ver, sizeof g3_ver - 1));
+    assert(!rc_radio_hw_allowed(n3_ver, sizeof n3_ver - 1));
+    assert(!rc_radio_hw_allowed(unk_ver, sizeof unk_ver - 1));
+    assert(rc_radio_hw_allowed(rcbr_ver, sizeof rcbr_ver - 1));
+
+    puts("Flasher digest, fail-stop stages, and zv902 hardware guard OK");
 }

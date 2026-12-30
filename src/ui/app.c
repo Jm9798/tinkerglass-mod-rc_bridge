@@ -30,6 +30,7 @@
 #include "config.h"
 #include "input.h"
 #include "jobs.h"
+#include "platform_guard.h"
 #include "relay_client.h"
 #include "sender.h"
 #include <sys/socket.h>
@@ -73,6 +74,12 @@ typedef struct {
     rc_cell cell;
     bool devices_open;
     int dev_sel;
+    bool fw_menu_open;
+    int fw_sel;
+    bool help_open;
+    int help_page;
+    bool has_stock_fw;
+    rc_stock_fw_info stock_fw;
     int learning;                   /* Output channel being learned, -1 none. */
     int learn_base[RC_MAX_CHANNELS];
     int64_t learn_until;
@@ -304,6 +311,8 @@ static void job_finished(app *a, rc_job_kind kind) {
         if (a->takeover_on) break;
         a->fw_state = job->ok ? RC_FW_OK : (job->fw_stock ? RC_FW_STOCK : RC_FW_UNKNOWN);
         snprintf(a->fw_version, sizeof a->fw_version, "%s", job->ok ? job->fw_version : "");
+        /* Discover and cache the goggles' own stock 1403 package while available. */
+        a->has_stock_fw = rc_stock_fw_find(&a->stock_fw, true);
         break;
     case JOB_FW_CHECK:
         a->fw_state = job->ok ? RC_FW_OK : (job->fw_stock ? RC_FW_STOCK : RC_FW_UNKNOWN);
@@ -325,6 +334,19 @@ static void job_finished(app *a, rc_job_kind kind) {
             a->fw_version[0] = '\0';
             notify(a, "Firmware install failed",
                    "Firmware transfer failed. Radio state is unknown. Check the log before retrying.");
+        }
+        break;
+    case JOB_FW_RESTORE:
+        a->fw_state = job->ok ? RC_FW_STOCK : RC_FW_FAILED;
+        if (job->ok) {
+            snprintf(a->fw_version, sizeof a->fw_version, "Reboot goggles");
+            notify(a, "Stock firmware restored - Reboot required",
+                   "Restore complete (v%s)! Power off the goggles and turn them back on to re-enable stock DJI remotes.",
+                   job->stock_fw.version);
+        } else {
+            a->fw_version[0] = '\0';
+            notify(a, "Stock restore failed",
+                   "Could not restore stock radio firmware. Check the log, or refresh via DJI Assistant 2.");
         }
         break;
     }
@@ -436,28 +458,87 @@ static void reset_channels(app *a) {
     notify(a, "Channels reset", "CH1-13 use inputs 1-13 again, all Normal.");
 }
 
-/* Flash (or re-flash to update) our firmware onto the RC radio. Refused while
- * takeover is on, since flashing restarts the radio. */
-static void install_firmware(app *a) {
-    if (a->takeover_on) {
-        notify(a, "Firmware", "Switch RC takeover OFF before installing.");
-        return;
-    }
+static void confirm_install_rcbr(app *a) {
     draw(a);                         /* The dialog opens over the current page. */
     (void)tg_ui_present(a->ui);
     bool have = a->fw_state == RC_FW_OK;
     int confirm = tg_ui_dialog(a->ui, have ? "Update RC firmware?" : "Install RC firmware?",
         "Experimental: flashes nRF52810 RC radio (~15-30s). Do NOT power off while flashing, "
         "then power-cycle goggles after completion. Stock DJI remotes stop working until "
-        "restored via DJI Assistant 2 (brick risk; aircraft must be disarmed).",
+        "restored in-app (from goggles backup) or via DJI Assistant 2 (aircraft must be disarmed).",
         have ? "Update" : "Install", "Cancel", 1);
     if (confirm < 0) a->leave = true;
     else if (confirm == 1) start_job(a, JOB_FW_INSTALL);
 }
 
+static void confirm_restore_stock(app *a) {
+    if (!a->has_stock_fw) return;
+    draw(a);
+    (void)tg_ui_present(a->ui);
+    char body[320];
+    snprintf(body, sizeof body,
+             "Flashes verified on-device stock DJI radio firmware v%s (%u B) onto nRF52810 "
+             "(~40-60s). Do NOT power off while flashing, then power-cycle goggles after "
+             "completion. Stock DJI remotes will work again; RC Bridge will need reinstalling to use BLE/USB.",
+             a->stock_fw.version, a->stock_fw.raw_size);
+    int confirm = tg_ui_dialog(a->ui, "Restore stock radio firmware?", body,
+                               "Restore", "Cancel", 1);
+    if (confirm < 0) a->leave = true;
+    else if (confirm == 1) {
+        a->job.stock_fw = a->stock_fw;
+        start_job(a, JOB_FW_RESTORE);
+    }
+}
+
+/* Flash (or restore stock) firmware onto the RC radio. Refused while takeover is on,
+ * since flashing restarts the radio, and refused on any non-Goggles-3 hardware. */
+static void install_firmware(app *a) {
+    if (a->takeover_on) {
+        notify(a, "Firmware", "Switch RC takeover OFF before changing radio firmware.");
+        return;
+    }
+    char detected[48] = {0};
+    if (!rc_platform_flash_allowed(detected, sizeof detected)) {
+        notify(a, "Unsupported goggles hardware",
+               "Only DJI Goggles 3 (zv902) is currently supported (detected: %s). "
+               "Radio flashing is disabled to prevent bricking.",
+               detected[0] ? detected : "unknown");
+        return;
+    }
+    a->has_stock_fw = rc_stock_fw_find(&a->stock_fw, true);
+    if (a->fw_state != RC_FW_STOCK && a->has_stock_fw) {
+        a->fw_menu_open = true;
+        a->fw_sel = 0;
+        a->redraw = true;
+        return;
+    }
+    confirm_install_rcbr(a);
+}
+
+static void keys_fw_menu(app *a, int key) {
+    if (key == TG_UI_BACK) {
+        a->fw_menu_open = false;
+        a->redraw = true;
+        return;
+    }
+    if (key == TG_UI_UP && a->fw_sel > 0) --a->fw_sel;
+    else if (key == TG_UI_DOWN && a->fw_sel < 1) ++a->fw_sel;
+    else if (key == TG_UI_OK) {
+        int sel = a->fw_sel;
+        a->fw_menu_open = false;
+        if (sel == 0) confirm_restore_stock(a);
+        else confirm_install_rcbr(a);
+    }
+    a->redraw = true;
+}
+
 static void keys_switches(app *a, int key) {
-    if (key == TG_UI_LEFT && a->selected_switch > 0) --a->selected_switch;
-    else if (key == TG_UI_RIGHT && a->selected_switch + 1 < RC_SWITCH_COUNT) ++a->selected_switch;
+    if (key == TG_UI_UP) a->focus = RC_FOCUS_HELP;
+    else if (key == TG_UI_LEFT && a->selected_switch > 0) --a->selected_switch;
+    else if (key == TG_UI_RIGHT) {
+        if (a->selected_switch + 1 < RC_SWITCH_COUNT) ++a->selected_switch;
+        else a->focus = RC_FOCUS_HELP;
+    }
     else if (key == TG_UI_DOWN) a->focus = 1;
     else if (key == TG_UI_OK) {
         switch (a->selected_switch) {
@@ -542,6 +623,16 @@ static void keys_switches(app *a, int key) {
     a->redraw = true;
 }
 
+static void keys_help_pill(app *a, int key) {
+    if (key == TG_UI_DOWN || key == TG_UI_LEFT) {
+        a->focus = RC_FOCUS_SWITCHES;
+    } else if (key == TG_UI_OK) {
+        a->help_open = true;
+        a->help_page = 0;
+    }
+    a->redraw = true;
+}
+
 static void keys_rows(app *a, int key) {
     int output = a->focus - 1;
     if (key == TG_UI_UP) --a->focus;
@@ -606,6 +697,19 @@ static void go_back(app *a) {
     a->leave = true;
 }
 
+static void keys_help(app *a, int key) {
+    if (key == TG_UI_BACK) {
+        a->help_open = false;
+    } else if (key == TG_UI_LEFT || key == TG_UI_UP) {
+        if (a->help_page > 0) --a->help_page;
+    } else if (key == TG_UI_RIGHT || key == TG_UI_DOWN) {
+        if (a->help_page + 1 < RC_HELP_PAGES) ++a->help_page;
+    } else if (key == TG_UI_OK) {
+        a->help_page = (a->help_page + 1) % RC_HELP_PAGES;
+    }
+    a->redraw = true;
+}
+
 static void handle_key(app *a, int key) {
     if (key == TG_UI_EXIT) {
         a->leave = true;
@@ -621,8 +725,11 @@ static void handle_key(app *a, int key) {
         if (key == TG_UI_BACK) learn_stop(a);
         return;
     }
-    if (a->devices_open) keys_devices(a, key);
+    if (a->help_open) keys_help(a, key);
+    else if (a->devices_open) keys_devices(a, key);
+    else if (a->fw_menu_open) keys_fw_menu(a, key);
     else if (key == TG_UI_BACK) go_back(a);
+    else if (a->focus == RC_FOCUS_HELP) keys_help_pill(a, key);
     else if (a->focus == RC_FOCUS_SWITCHES) keys_switches(a, key);
     else keys_rows(a, key);
 }
@@ -632,8 +739,12 @@ static void handle_key(app *a, int key) {
 static void draw(app *a) {
     rc_view_state st = view_state(a);
     rc_view_main(a->ui, &st);
-    if (a->devices_open)
+    if (a->help_open)
+        rc_view_help(a->ui, a->help_page);
+    else if (a->devices_open)
         rc_view_devices(a->ui, &st, a->found, a->found_count, a->scanned, a->dev_sel);
+    else if (a->fw_menu_open && a->has_stock_fw)
+        rc_view_fw_menu(a->ui, &st, &a->stock_fw, a->fw_sel);
     if (a->job.kind != JOB_NONE && a->job.kind != JOB_FW_PROBE)
         rc_view_card(a->ui, rc_job_title(a->job.kind), rc_job_text(a->job.kind), NULL);
     else if (a->notice[0])

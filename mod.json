@@ -24,7 +24,7 @@
   ],
   "build": {
     "bins": {
-      "rc_bridge": { "src": ["src/ui/*.c", "src/shared/ble_radio.c", "src/shared/channels.c", "src/shared/config.c", "src/shared/input.c", "src/shared/usb_input.c", "src/shared/nrf_link.c", "src/shared/s2_codec.c"], "include": ["src/shared", "src/relay"], "use": ["ui"] },
+      "rc_bridge": { "src": ["src/ui/*.c", "src/shared/ble_radio.c", "src/shared/channels.c", "src/shared/config.c", "src/shared/input.c", "src/shared/usb_input.c", "src/shared/nrf_link.c", "src/shared/s2_codec.c", "src/shared/stock_fw.c"], "include": ["src/shared", "src/relay"], "use": ["ui"] },
       "rc_relay": { "src": ["src/relay/*.c", "src/shared/*.c"], "include": ["src/shared"], "use": ["ui"] },
       "rc_flash": { "src": ["firmware/flasher/fast_flash.c"], "libs": ["dl"] }
     }

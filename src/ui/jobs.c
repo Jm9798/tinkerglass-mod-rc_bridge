@@ -49,10 +49,25 @@ static void *run(void *arg) {
     case JOB_FW_INSTALL: {
         int64_t t0 = tgc_mono_ms();
         /* NULL/NULL: nrf_link resolves the shipped image + md5 and the rc_flash
-         * helper from /proc/self/exe. Blocks ~50 s while the radio reflashes. */
+         * helper from /proc/self/exe. Blocks ~15-30 s while the radio reflashes. */
         job->ok = rc_nrf_install_firmware(NULL, NULL) == 0;
         tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "RC firmware install %s after %lld ms",
                 job->ok ? "ok" : "FAILED", (long long)(tgc_mono_ms() - t0));
+        break;
+    }
+    case JOB_FW_RESTORE: {
+        int64_t t0 = tgc_mono_ms();
+        char raw_path[TGC_PATH_MAX];
+        char md5[33];
+        if (rc_stock_fw_extract(&job->stock_fw, raw_path, sizeof raw_path, md5)) {
+            job->ok = rc_nrf_install_firmware(raw_path, md5) == 0;
+            (void)unlink(raw_path);
+        } else {
+            job->ok = false;
+        }
+        tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "Stock firmware restore (%s) %s after %lld ms",
+                job->stock_fw.version, job->ok ? "ok" : "FAILED",
+                (long long)(tgc_mono_ms() - t0));
         break;
     }
     }
@@ -90,6 +105,7 @@ bool rc_job_owns_input(const rc_job *job) {
 
 const char *rc_job_title(rc_job_kind kind) {
     if (kind == JOB_FW_INSTALL) return "Installing RC firmware";
+    if (kind == JOB_FW_RESTORE) return "Restoring stock firmware";
     return kind == JOB_FW_CHECK ? "RC takeover" : "Bluetooth";
 }
 
@@ -102,6 +118,7 @@ const char *rc_job_text(rc_job_kind kind) {
     case JOB_FW_PROBE:
     case JOB_FW_CHECK:   return "Checking the RC firmware...";
     case JOB_FW_INSTALL: return "Flashing nRF52810 (~15-30s). Do not power off; reboot goggles when done.";
+    case JOB_FW_RESTORE: return "Flashing stock nRF52810 firmware (~40-60s). Do not power off; reboot goggles when done.";
     case JOB_NONE:       break;
     }
     return "";

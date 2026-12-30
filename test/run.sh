@@ -17,10 +17,11 @@ common="$tg/device/runtime/common/tgc.c"
 "$cc" "${flags[@]}" test/codec.c src/shared/{channels,s2_codec}.c -o "$work/codec"
 "$cc" "${flags[@]}" test/nrf_link.c "${libs[@]}" -o "$work/nrf_link"
 "$cc" "${flags[@]}" test/sender.c "${libs[@]}" -o "$work/sender"
+"$cc" "${flags[@]}" test/stock_fw.c src/shared/stock_fw.c "$common" "${libs[@]}" -o "$work/stock_fw"
 "$cc" "${flags[@]}" src/relay/*.c src/shared/*.c "$common" "${libs[@]}" -o "$work/rc_relay"
-"$cc" "${flags[@]}" test/relay_ui.c src/ui/relay_client.c src/shared/{input,usb_input,channels,config}.c \
+"$cc" "${flags[@]}" test/relay_ui.c src/ui/relay_client.c src/shared/{input,usb_input,channels,config,stock_fw}.c \
     "$common" "${libs[@]}" -o "$work/relay_ui"
 for t in firmware flasher; do
     "$cc" "${flags[@]}" "test/$t.c" "${libs[@]}" -o "$work/$t"
 done
-for t in firmware flasher codec nrf_link sender relay_ui; do "$work/$t"; done
+for t in firmware flasher codec nrf_link sender stock_fw relay_ui; do "$work/$t"; done

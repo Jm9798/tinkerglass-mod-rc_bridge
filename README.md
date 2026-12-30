@@ -4,9 +4,10 @@
 >
 > - **Experimental / Testing Stage:** This project is still in **alpha / experimental testing**. Do **not** install or flash it unless you fully understand and accept the risk of damaging your goggles.
 > - **Risk of bricking the radio chip (stock remotes unusable):** This mod flashes custom firmware (`RCBR/2.5`) onto the goggles' on-board **Nordic nRF52810** 2.4 GHz RC co-processor. A firmware bug, power loss, mismatched hardware, or an incompatible goggles firmware version can **brick the radio chip or lock it out of DFU mode**, leaving **stock DJI remotes (DJI FPV Remote Controller 3, RC Motion 3, etc.) permanently unusable** unless the chip is physically recovered via SWD or repaired by DJI.
-> - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, you must restore stock goggles firmware via **DJI Assistant 2** (see [Restoring Stock Firmware](#restoring-stock-firmware) below; note that `RCBR/2.5` end-to-end DJI Assistant 2 restore is still undergoing hardware verification).
-> - **Verified platform:** Tested only on **DJI Goggles 3 (`zv902`) firmware `01.00.1600`**. Do not flash on untested hardware or firmware versions.
-> - **Tested aircraft:** Verified on **DJI O4 Air Unit (standard / Lite)**, **DJI O4 Air Unit Pro**, and **DJI Avata 2**. Other aircraft and air units (O3 Air Unit, Neo, etc.) have not been tested yet, though they should work in theory.
+> - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, restore stock radio firmware directly in the RC Bridge UI (from the goggles' own on-device backup) or via **DJI Assistant 2** (see [Restoring Stock Firmware](#restoring-stock-firmware) below; both paths are verified on Goggles 3).
+> - **Verified platform & hardware lock:** Tested only on **DJI Goggles 3 (`zv902`) firmware `01.00.1600`**. Both the UI and the underlying `rc_flash` helper enforce runtime hardware checks (`zv902` system properties + radio `get_version` string) and refuse to flash untested hardware such as **Goggles N3 (`zv300`)**.
+> - **DJI Goggles N3 (`zv300`) — Do NOT flash (end users) / Developers welcome:** Regular users should **not** attempt to install or flash this mod on **DJI Goggles N3 (`zv300`)** — N3 is currently untested and blocked by the runtime hardware lock to protect your device. **If you are a developer** with a Goggles N3 and accept the bricking risk, feel free to adapt the platform guard (`src/shared/platform_guard.h`) and verified stock allowlist (`src/shared/stock_fw.c`), test both custom flashing and stock recovery on real hardware, and **submit a Pull Request** — contributions are very welcome!
+> - **Tested aircraft:** Verified on **DJI O4 Air Unit (standard / Lite)**, **DJI O4 Air Unit Pro**, **DJI Avata 2**, and community-reported working on **DJI Neo**. Other air units (e.g. O3 Air Unit) should work in theory.
 > - **Flight safety:** Always **remove propellers** before testing arming, channel mapping, failsafe, or cable hot-replug on the bench.
 > - **Disclaimer:** Provided for educational and interoperability research purposes **"AS IS"** under **AGPL-3.0-or-later**, with no warranty of any kind. You assume all responsibility for hardware damage, flight safety, and compliance with local regulations.
 
@@ -31,7 +32,8 @@ Inside DJI Goggles 3, a dedicated **Nordic nRF52810** co-processor handles the 2
 - **Per-Controller Channel Profiles**: Channel mappings and directions (`CH1–CH13` + Gimbal Dial, Pause/RTH, Record) are saved independently per controller under `profiles/` (keyed by BLE MAC or USB `VID:PID` + product name).
 - **Automatic Aircraft Protocol & Stick Range Detection**: Reads `/cali/sdr/nvram/pigeon_current_type` when relay starts and every 2 seconds to automatically choose Mode 4 (`0x10`, O4/O3 SBUS range `172..992..1812` = `987..1500..2012 us`) or Mode 3 (`0x0c`, Avata 2 / RC3 native range `364..1024..1684`).
 - **Low-Latency Event-Driven Relay**: Background `rc_relay` runs at real-time `SCHED_FIFO` priority, wakes immediately on incoming reports, keeps USB frames fresh when sticks are motionless, stops sending immediately on disconnect to trigger flight-controller failsafe/RTH, and reconnects automatically in the background.
-- **In-UI Firmware Installer**: Bundles the custom `RCBR/2.5` nRF firmware image (`assets/nrf_fw.bin`) with probe detection (`RCBR/2.5`, `Stock fw`, or `DFU / None`) and dual DFU recovery triggers.
+- **In-UI Firmware Installer & One-Click Stock Restore**: Bundles the custom `RCBR/2.5` nRF firmware image (`assets/nrf_fw.bin`) with probe detection (`RCBR/2.5`, `Stock fw`, or `DFU / None`), dual DFU recovery triggers, runtime `zv902` hardware lock, and **in-app one-click stock firmware restore** using the goggles' own verified on-device backup (no PC needed, no DJI binaries bundled).
+- **Built-In 5-Page User Guide (`? Help`)**: Accessible from the top-right `? Help` pill (press **Up** from the switch row or **Right** past `Channels`), covering quick start, BLE/USB OTG setup & troubleshooting, O4/SBUS mapping, Avata 2/RC3 button behavior, and stock restore.
 
 ## Estimated Latency vs. Stock DJI FPV RC 3
 
@@ -47,7 +49,20 @@ Thanks to the event-driven real-time relay (`SCHED_FIFO`, zero polling sleep on 
 
 ## Restoring Stock Firmware (Re-enabling Stock DJI Remotes)
 
-If you want to stop using RC Bridge and go back to stock DJI remotes (such as DJI FPV Remote Controller 3 or RC Motion 3), you must **reflash/refresh the goggles' stock system firmware**:
+If you want to stop using RC Bridge and go back to stock DJI remotes (such as DJI FPV Remote Controller 3 or RC Motion 3), you have two options:
+
+### Option 1: In-App One-Click Restore (No PC, Keeps TinkerGlass)
+
+DJI goggles keep their own signed stock radio module (`*_1403_*.fw.sig`) under `/blackbox/upgrade/` (alternating between `part_a` and `part_b`, with `backup` pointing to the active slot). RC Bridge automatically discovers, verifies (IM\*H v2 header, module `1403`/`GFSK`, unencrypted flag, SHA-256 payload digest, exact size, Cortex-M4 vector table, and a strict hardware-verified raw `.bin` MD5 allowlist — currently Goggles 3 `01.00.1600` / `48.00.00.84` only), and caches a copy under `/data/tinkerglass/data/rc_bridge/` without bundling any DJI binaries.
+
+1. Switch **RC takeover** to **OFF**.
+2. Select **Firmware** in the top row and choose **Restore stock DJI radio firmware**.
+3. Confirm the prompt and wait ~40–60 seconds without powering off.
+4. **Power-cycle the goggles** (full off/on) to boot back into stock radio firmware — your stock DJI remote reconnects without even re-pairing.
+
+### Option 2: DJI Assistant 2 Refresh (Fallback)
+
+If no local stock `1403` package is found on the goggles, you can always refresh stock goggles firmware with a PC (verified end-to-end with `RCBR/2.5`):
 
 1. Power off the goggles completely.
 2. **Hold the `BACK` button while powering on** so the goggles boot into the stock DJI UI and stock USB mode (bypassing TinkerGlass).
@@ -55,11 +70,30 @@ If you want to stop using RC Bridge and go back to stock DJI remotes (such as DJ
 4. Select your Goggles 3 and click **Refresh** (or update to a stock firmware version).
 5. `RCBR/2.5` implements both the stock `0x69 cmd_id=1` version query and `0x69 cmd_id=7` (`WL_CMD_FW_ENTRY`) ACK + DFU entry sequence, allowing DJI Assistant 2 to recognize module `1403`, enter the nRF52810 bootloader, and restore the original radio firmware alongside the stock goggles system.
 
-*(Note: After flashing `RCBR/2.5` for the first time, always power-cycle the goggles once so the nRF52810 exits DFU mode and boots the newly flashed image.)*
+*(Note: After flashing or restoring any nRF firmware image, always power-cycle the goggles once so the nRF52810 exits DFU mode and boots the newly flashed image.)*
 
-## USB OTG Tip
+## USB OTG Setup & Troubleshooting
 
-Configure your EdgeTX / OpenTX radio's default **USB Mode** to **`Joystick`** (instead of `Ask`) so replugging a bumped USB-C cable mid-flight recovers control automatically within ~1 second without waiting for an on-radio prompt.
+- **Recommended EdgeTX / OpenTX setting:** Configure your radio's default **USB Mode** to **`Joystick`** (instead of `Ask`) so replugging a bumped USB-C cable mid-flight recovers control automatically within ~1 second without waiting for an on-radio prompt.
+- **USB radio not detected / no response when plugged in?**
+  1. Power off the goggles completely.
+  2. **Hold `BACK` while powering on** so the goggles boot into the stock DJI UI (skipping TinkerGlass).
+  3. Open the goggles' stock USB settings and **turn OTG OFF** (switch USB mode out of OTG/host lock).
+  4. Reboot the goggles normally into TinkerGlass, set **Mode = USB** in RC Bridge, and plug in your radio with a **data-capable** USB-C cable.
+
+## RC3 Exclusive Channels (Avata 2 / Neo)
+
+When flying consumer DJI drones (Avata 2, Neo, etc. — automatically detected as Mode 3 `0x0c`), RC3-specific channels **must be learned/mapped to your controller before they work**, and their trigger patterns match the native **DJI FPV Remote Controller 3**:
+
+| Channel | Recommended Radio Input | Native RC3 Behavior |
+| :--- | :--- | :--- |
+| **CH5** | 3-position switch | Flight mode (**N / S / M**) |
+| **CH6** | Momentary button | **Start / Stop motors** — in M mode, **double-press** to arm or stop motors |
+| **Pause / RTH** | Momentary button | **Short press**: emergency brake / hover · **Long hold (2 s)**: trigger RTH |
+| **Record** | Momentary button | Each **short press** toggles video recording start / stop |
+| **Dial** | Wheel or slider | Smooth **gimbal pitch tilt** (stays centered when unmapped) |
+| **CH10** | Momentary button | RC3 **C1** custom button (short press) |
+| **CH11** | 3-position switch | RC3 **right 3-position switch** (e.g. camera mode) |
 
 ## Building & Testing
 

@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "../rc_commands.h"
+#include "../../src/shared/platform_guard.h"
 
 #define HDR 0x14
 #define NEED_ACK 0x0040
@@ -168,7 +169,7 @@ static int verify_digest(const uint8_t *fw, size_t size, const char *hex, uint8_
            got == 32 && !strncasecmp(actual, hex, 32) ? 0 : -1;
 }
 
-/* Return 0 (and print version) for custom RCBR/* firmware, 2 (and print "Stock")
+/* Return 0 (and print version) for custom RCBR firmware, 2 (and print "Stock")
  * for stock nRF firmware, or 1 if neither responded (e.g. sitting in DFU). */
 static int probe_firmware(void) {
     uint8_t buf[HDR] = {0}, resp[HDR + 64] = {0};
@@ -209,6 +210,27 @@ static int probe_firmware(void) {
     return 1;
 }
 
+/* Query stock get_version (0x00/0x01 -> gfsk 0x0e03) to block flashing if the
+ * radio itself identifies as unsupported hardware (e.g. "zv300 gfsk v00" on N3). */
+static int verify_radio_hardware(void) {
+    uint8_t buf[HDR] = {0}, resp[HDR + 64] = {0};
+    uint32_t rl = sizeof resp;
+    duss_msg_t *m = (duss_msg_t *)buf;
+    m->msg_id = 0x01u;
+    m->dst_host = GFSK;
+    m->attrib = NEED_ACK | SEQ_ATTR;
+    m->seq = g_seq++;
+    if (api.send(g_cl, m, 1000000, resp, &rl) == 0) {
+        duss_msg_t *rm = (duss_msg_t *)resp;
+        if (rm->len > 0 && rm->len <= sizeof resp - HDR &&
+            !rc_radio_hw_allowed(rm->data, rm->len)) {
+            fprintf(stderr, "Unsupported radio hardware detected (only zv902 Goggles 3 is supported); refusing to flash\n");
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static void request_custom_dfu(void) {
     uint8_t buf[HDR] = {0}, resp[HDR + 64] = {0};
     uint32_t rl = sizeof resp;
@@ -227,6 +249,12 @@ int main(int argc, char **argv) {
         return probe_firmware();
     }
     if (argc != 3) return 1;
+    char detected[48] = {0};
+    if (!rc_platform_flash_allowed(detected, sizeof detected)) {
+        fprintf(stderr, "Unsupported goggles hardware '%s' (only zv902 Goggles 3 is supported); refusing to flash\n",
+                detected);
+        return 1;
+    }
     static uint8_t fw[0x22000];
     FILE *file = fopen(argv[1], "rb");
     if (!file) return 1;
@@ -240,6 +268,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (init_duss() < 0) return 1;
+    if (verify_radio_hardware() < 0) return 1;
     request_custom_dfu();
     return transfer(fw, (uint32_t)size, digest);
 }

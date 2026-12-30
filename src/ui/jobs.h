@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 #include "input.h"
+#include "stock_fw.h"
 
 /* Slow operations run off the UI thread, one at a time. */
 typedef enum {
@@ -17,7 +18,8 @@ typedef enum {
     JOB_CONNECT,
     JOB_FW_PROBE,     /* Silent startup probe for firmware presence & version. */
     JOB_FW_CHECK,     /* Is our nRF firmware reachable over the host link? */
-    JOB_FW_INSTALL,   /* Flash the nRF firmware image. */
+    JOB_FW_INSTALL,   /* Flash the custom nRF firmware image. */
+    JOB_FW_RESTORE,   /* Extract and flash the on-device stock 1403 nRF firmware. */
 } rc_job_kind;
 
 typedef struct {
@@ -26,6 +28,7 @@ typedef struct {
     rc_job_kind kind;             /* JOB_NONE while idle. */
     rc_input *input;              /* Owned by the job during BT_STOP and CONNECT. */
     rc_ble_device target;         /* CONNECT argument. */
+    rc_stock_fw_info stock_fw;    /* FW_RESTORE argument. */
     /* Results. */
     bool ok;
     bool fw_stock;
