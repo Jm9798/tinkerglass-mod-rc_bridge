@@ -26,9 +26,7 @@ typedef struct {
  * We intentionally refuse to flash any extracted image whose platform, version,
  * exact raw .bin size, and MD5 are not explicitly listed here.
  *
- * Goggles N3 (zv300) hook: N3 support is intentionally NOT enabled yet. Once N3
- * stock restore is hardware-verified, add its verified raw .bin entry below:
- *   { "zv300", "48.00.07.47", 87512u, "<verified-32-char-md5>" },
+ * Backup-only packages are checked separately and never added here.
  */
 static const rc_stock_allow_entry k_allowlist[] = {
     /* DJI Goggles 3 (zv902) firmware 01.00.1600 -> stock radio 48.00.00.84 */
@@ -137,7 +135,7 @@ static bool current_platform(char *out, size_t n) {
     return rc_detect_device_platform(out, n);
 }
 
-static bool platform_has_allowlist(const char *platform) {
+static bool platform_has_restore_entry(const char *platform) {
     if (!platform || !platform[0]) return false;
     for (unsigned i = 0; i < sizeof k_allowlist / sizeof k_allowlist[0]; ++i) {
         if (strcasecmp(k_allowlist[i].platform, platform) == 0) return true;
@@ -146,6 +144,13 @@ static bool platform_has_allowlist(const char *platform) {
 }
 
 /* ---- IM*H v2 validation & strict allowlist ---------------------------------- */
+
+static void sha256_bytes(const uint8_t *buf, size_t size, uint8_t digest[32]) {
+    tgc_sha256 sha;
+    tgc_sha256_init(&sha);
+    tgc_sha256_update(&sha, buf, size);
+    tgc_sha256_final(&sha, digest);
+}
 
 bool rc_stock_fw_parse_imah(const uint8_t *buf, size_t size, rc_stock_fw_info *info) {
     if (!buf || size < 0x260u + RC_STOCK_MIN_RAW || size > RC_STOCK_MAX_PKG) return false;
@@ -171,10 +176,7 @@ bool rc_stock_fw_parse_imah(const uint8_t *buf, size_t size, rc_stock_fw_info *i
 
     /* Verify header SHA-256 (+0xa0) over the full padded payload. */
     uint8_t digest[32];
-    tgc_sha256 sha;
-    tgc_sha256_init(&sha);
-    tgc_sha256_update(&sha, buf + payload_off, padded_len);
-    tgc_sha256_final(&sha, digest);
+    sha256_bytes(buf + payload_off, padded_len, digest);
     if (memcmp(digest, buf + 0xa0, 32) != 0) return false;
 
     /* Exact unpadded app size lives at +0xc8; trailing padding must be zero. */
@@ -242,6 +244,33 @@ bool rc_stock_fw_validate(const uint8_t *buf, size_t size, const char *platform,
     return true;
 }
 
+/* N3 01.00.0900 backup only. Pin the saved .fw.sig, including the header
+ * and signature bytes outside the payload checksum. */
+static bool validate_backup(const uint8_t *buf, size_t size, const char *platform,
+                            rc_stock_fw_info *info) {
+    if (strcmp(platform, "zv300") != 0)
+        return rc_stock_fw_validate(buf, size, platform, info);
+
+    static const char package_sha256[] =
+        "81091ef1623da8765c3e4f79b26adb0c88d9aac1c341ae9b8ecffe358f754be0";
+    rc_stock_fw_info parsed = {0};
+    if (size != 88128u || !rc_stock_fw_parse_imah(buf, size, &parsed) ||
+        strcmp(parsed.version, "48.00.07.47") != 0 || parsed.raw_size != 87512u ||
+        strcmp(parsed.raw_md5, "9e2d3733e01957b48de0023076f7d69e") != 0)
+        return false;
+
+    uint8_t digest[32];
+    char hex[65];
+    sha256_bytes(buf, size, digest);
+    for (unsigned i = 0; i < sizeof digest; ++i)
+        snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    if (strcmp(hex, package_sha256) != 0) return false;
+
+    snprintf(parsed.platform, sizeof parsed.platform, "%s", platform);
+    *info = parsed;
+    return true;
+}
+
 /* ---- A/B slot scanning, caching & extraction -------------------------------- */
 
 static bool read_file_bounded(const char *path, uint8_t *buf, size_t max_sz, size_t *out_sz) {
@@ -278,11 +307,12 @@ static bool matches_platform_1403(const char *name, const char *platform) {
     return strncasecmp(name, prefix, (size_t)plen) == 0 && ends_with_ci(name, ".fw.sig");
 }
 
-static void cache_path_for(const char *platform, char *out, size_t n, bool make_dir) {
+static bool cache_path_for(const char *platform, char *out, size_t n, bool make_dir) {
     char dir[TGC_PATH_MAX];
     tgc_join(dir, sizeof dir, TG_PATH_DATA, "rc_bridge");
-    if (make_dir) (void)tgc_mkdirs(dir, 0755);
-    snprintf(out, n, "%s/stock_1403_%s.fw.sig", dir, platform);
+    int len = snprintf(out, n, "%s/stock_1403_%s.fw.sig", dir, platform);
+    if (len < 0 || (size_t)len >= n) return false;
+    return !make_dir || tgc_mkdirs(dir, 0755) == 0;
 }
 
 static bool files_equal(const char *path, const uint8_t *buf, size_t size) {
@@ -295,12 +325,16 @@ static bool files_equal(const char *path, const uint8_t *buf, size_t size) {
     return same;
 }
 
-static void maybe_cache_backup(const char *platform, const uint8_t *buf, size_t size) {
+static bool cache_verified_copy(const char *platform, const uint8_t *buf, size_t size) {
     char dst[TGC_PATH_MAX];
-    cache_path_for(platform, dst, sizeof dst, true);
-    if (files_equal(dst, buf, size)) return;
-    if (tgc_write_atomic(dst, buf, size, 0644) == 0)
-        tgc_log('I', "rc_bridge", "stock_fw: cached verified stock 1403 backup at %s (%zu B)", dst, size);
+    if (!cache_path_for(platform, dst, sizeof dst, true)) return false;
+    if (files_equal(dst, buf, size)) return true;
+    if (tgc_write_atomic(dst, buf, size, 0644) != 0 || !files_equal(dst, buf, size)) {
+        tgc_log('E', "rc_bridge", "stock_fw: could not verify backup at %s", dst);
+        return false;
+    }
+    tgc_log('I', "rc_bridge", "stock_fw: cached verified stock 1403 backup at %s (%zu B)", dst, size);
+    return true;
 }
 
 static bool scan_upgrade_dir(const char *abs_dir, const char *platform,
@@ -330,16 +364,16 @@ static bool scan_upgrade_dir(const char *abs_dir, const char *platform,
         rc_stock_fw_info cand;
         memset(&cand, 0, sizeof cand);
         if (!read_file_bounded(full, buf, RC_STOCK_MAX_PKG, &sz)) continue;
-        if (!rc_stock_fw_validate(buf, sz, platform, &cand)) continue;
+        if (!validate_backup(buf, sz, platform, &cand)) continue;
         if (!found || strcmp(cand.version, best.version) > 0) {
             snprintf(cand.source_path, sizeof cand.source_path, "%s", full);
             cand.from_cache = false;
             best = cand;
             if (cache_backup) {
-                uint8_t *copy = realloc(best_buf, sz);
-                if (copy) {
-                    memcpy(copy, buf, sz);
-                    best_buf = copy;
+                free(best_buf);
+                best_buf = malloc(sz);
+                if (best_buf) {
+                    memcpy(best_buf, buf, sz);
                     best_sz = sz;
                 }
             }
@@ -347,21 +381,22 @@ static bool scan_upgrade_dir(const char *abs_dir, const char *platform,
         }
     }
 
+    free(buf);
+    closedir(dir);
     if (found) {
-        if (cache_backup && best_buf) maybe_cache_backup(platform, best_buf, best_sz);
+        if (best_buf) best.cache_verified = cache_verified_copy(platform, best_buf, best_sz);
         if (out) *out = best;
     }
 
     free(best_buf);
-    free(buf);
-    closedir(dir);
     return found;
 }
 
 bool rc_stock_fw_find(rc_stock_fw_info *out, bool cache_backup) {
+    if (out) memset(out, 0, sizeof *out);
     char platform[48] = {0};
-    /* Refuse platforms without a verified allowlist entry (e.g. N3 until tested). */
-    if (!current_platform(platform, sizeof platform) || !platform_has_allowlist(platform))
+    if (!current_platform(platform, sizeof platform) ||
+        (strcmp(platform, "zv300") != 0 && !platform_has_restore_entry(platform)))
         return false;
 
     /* Prefer DJI's active "backup" symlink, then scan both A/B slots directly. */
@@ -376,18 +411,19 @@ bool rc_stock_fw_find(rc_stock_fw_info *out, bool cache_backup) {
 
     /* Fall back to our cached backup under TG_PATH_DATA/rc_bridge/. */
     char cache[TGC_PATH_MAX];
-    cache_path_for(platform, cache, sizeof cache, false);
+    if (!cache_path_for(platform, cache, sizeof cache, false)) return false;
     uint8_t *buf = malloc(RC_STOCK_MAX_PKG);
     if (!buf) return false;
     size_t sz = 0;
     rc_stock_fw_info cand;
     memset(&cand, 0, sizeof cand);
     bool ok = read_file_bounded(cache, buf, RC_STOCK_MAX_PKG, &sz) &&
-              rc_stock_fw_validate(buf, sz, platform, &cand);
+              validate_backup(buf, sz, platform, &cand);
     free(buf);
     if (!ok) return false;
     snprintf(cand.source_path, sizeof cand.source_path, "%s", cache);
     cand.from_cache = true;
+    cand.cache_verified = true;
     if (out) *out = cand;
     return true;
 }
@@ -397,7 +433,8 @@ bool rc_stock_fw_extract(const rc_stock_fw_info *info, char *raw_path_out,
     if (!info || !info->source_path[0] || !raw_path_out || raw_path_sz == 0 || !md5_out)
         return false;
     char platform[48] = {0};
-    if (!current_platform(platform, sizeof platform) || !platform_has_allowlist(platform))
+    /* Backup recognition alone must never stage an image for rc_flash. */
+    if (!current_platform(platform, sizeof platform) || !platform_has_restore_entry(platform))
         return false;
     if (info->platform[0] && strcasecmp(info->platform, platform) != 0) return false;
 

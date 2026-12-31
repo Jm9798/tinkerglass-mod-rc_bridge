@@ -18,6 +18,33 @@ common="$tg/device/runtime/common/tgc.c"
 "$cc" "${flags[@]}" test/nrf_link.c "${libs[@]}" -o "$work/nrf_link"
 "$cc" "${flags[@]}" test/sender.c "${libs[@]}" -o "$work/sender"
 "$cc" "${flags[@]}" test/stock_fw.c src/shared/stock_fw.c "$common" "${libs[@]}" -o "$work/stock_fw"
+mkdir -p "$work/mock/bin" "$work/mock/assets"
+printf 'test' > "$work/mock/assets/nrf_fw.bin"
+printf '%032d' 0 > "$work/mock/assets/nrf_fw.bin.md5"
+cat > "$work/mock/bin/rc_flash" <<'SH'
+#!/bin/sh
+if [ "$1" = --probe ]; then
+    printf '%s\n' "$MOCK_REPLY"
+    case "$MOCK_REPLY" in
+        Stock*) exit 2 ;;
+        RCBR/*) exit 0 ;;
+        *) exit 1 ;;
+    esac
+fi
+if [ "${RC_G3_DIR:-}" ] && [ "${1##*/}" = stock_1403.bin ]; then
+    cmp "$1" "$RC_G3_DIR"/update-payload/zv902_1403_*.bin || exit 1
+    [ "$2" = 2c227b4b35c0cbba261ce7ea2de0afd1 ] || exit 1
+fi
+exit "${MOCK_TRANSFER_EXIT:-0}"
+SH
+chmod +x "$work/mock/bin/rc_flash"
+"$cc" "${flags[@]}" test/fw_verify.c src/ui/{jobs,fw_verify}.c src/shared/*.c "$common" \
+    "${libs[@]}" -o "$work/mock/bin/fw_verify"
+if [ "${RC_G3_DIR:-}" ]; then
+    mkdir -p "$work/verify-root/blackbox/upgrade/part_a"
+    cp "$RC_G3_DIR"/zv902_1403_*.fw.sig "$work/verify-root/blackbox/upgrade/part_a/"
+fi
+TG_ROOT="$work/verify-root" "$work/mock/bin/fw_verify"
 "$cc" "${flags[@]}" src/relay/*.c src/shared/*.c "$common" "${libs[@]}" -o "$work/rc_relay"
 "$cc" "${flags[@]}" test/relay_ui.c src/ui/relay_client.c src/shared/{input,usb_input,channels,config,stock_fw}.c \
     "$common" "${libs[@]}" -o "$work/relay_ui"

@@ -163,7 +163,9 @@ static void draw_switch(tg_ui *ui, const rc_view_state *st, rc_switch which, int
                 color = muted;
             }
         }
-        else if (st->fw_state == RC_FW_FAILED) { snprintf(value, sizeof value, "Install failed"); color = danger; }
+        else if (st->fw_state == RC_FW_REBOOT) { snprintf(value, sizeof value, "Reboot"); color = warn; }
+        else if (st->fw_state == RC_FW_UNVERIFIED) { snprintf(value, sizeof value, "Unverified"); color = danger; }
+        else if (st->fw_state == RC_FW_FAILED) { snprintf(value, sizeof value, "Transfer failed"); color = danger; }
         else { snprintf(value, sizeof value, "DFU / None"); color = warn; }
         break;
     case RC_SWITCH_TAKEOVER:
@@ -190,7 +192,7 @@ static void draw_switch(tg_ui *ui, const rc_view_state *st, rc_switch which, int
             text_right(ui, TG_FONT_SMALL, x + w - 16, SW_Y + 6, st->system_link && !link ? "OK: use" : "OK: list",
                        focused ? accent : dim_text);
     }
-    if (which == RC_SWITCH_FIRMWARE && !st->takeover_on)
+    if (which == RC_SWITCH_FIRMWARE && !st->takeover_on && st->fw_state != RC_FW_REBOOT)
         text_right(ui, TG_FONT_SMALL, x + w - 16, SW_Y + 6, st->fw_state == RC_FW_OK ? "Upd" : "Set",
                    focused ? accent : dim_text);
     int max_w = w - 32;
@@ -578,7 +580,8 @@ void rc_view_fw_menu(tg_ui *ui, const rc_view_state *st, const rc_stock_fw_info 
     char sub[128];
     snprintf(sub, sizeof sub, "Current: %s   |   Local stock backup: v%s (%u B)",
              st->fw_state == RC_FW_OK && st->fw_version && st->fw_version[0] ? st->fw_version
-             : (st->fw_state == RC_FW_STOCK ? "Stock fw" : "DFU / None"),
+             : (st->fw_state == RC_FW_STOCK ? "Stock fw" :
+                st->fw_state == RC_FW_UNVERIFIED ? "Unverified" : "DFU / None"),
              stock->version[0] ? stock->version : "unknown", stock->raw_size);
     tg_ui_text(ui, TG_FONT_SMALL, X + 40, Y + 86, sub, muted);
 
@@ -633,7 +636,7 @@ void rc_view_help(tg_ui *ui, int page) {
             .count = 4,
             .items = {
                 {"1. Install RC firmware & cold-reboot goggles (one-time)",
-                 "Select Firmware to flash RCBR/2.5 (~15-30s, do NOT power off). When done, fully power off and turn goggles back on."},
+                 "Select Firmware. Keep power on during transfer. Power-cycle goggles and reopen RC Bridge to verify RCBR/2.5."},
                 {"2. Connect your radio (BLE or USB)",
                  "Pick Mode (BLE or USB), then open Controller to scan/connect your EdgeTX / ELRS radio."},
                 {"3. Verify sticks & map channels (remove props first!)",
@@ -693,7 +696,7 @@ void rc_view_help(tg_ui *ui, int page) {
             .count = 4,
             .items = {
                 {"In-app stock restore (no PC, keeps TinkerGlass)",
-                 "Switch RC takeover OFF, open Firmware -> Restore stock DJI radio firmware (~40-60s), then power-cycle goggles. No re-pairing needed."},
+                 "Turn takeover OFF. Choose Firmware -> Restore stock DJI radio firmware. Power-cycle and reopen RC Bridge to verify."},
                 {"Fallback restore via DJI Assistant 2 (PC)",
                  "Power off, hold BACK while powering on to enter stock USB mode, then connect to a PC and click Refresh in DJI Assistant 2."},
                 {"DFU / None after flash, or Betaflight sticks not moving",

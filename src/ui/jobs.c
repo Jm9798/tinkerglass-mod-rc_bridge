@@ -38,6 +38,7 @@ static void *run(void *arg) {
         job->fw_version[0] = '\0';
         job->fw_stock = false;
         rc_nrf_probe_status st = rc_nrf_probe_isolated(job->fw_version, sizeof job->fw_version);
+        job->verification = rc_fw_verify(st, job->fw_version, job->expected_version);
         job->ok = st == RC_PROBE_CUSTOM;
         job->fw_stock = st == RC_PROBE_STOCK;
         tgc_log('I', "rc_bridge", "RC firmware probe: %s%s%s",
@@ -46,27 +47,23 @@ static void *run(void *arg) {
                 job->fw_version[0] ? job->fw_version : "");
         break;
     }
-    case JOB_FW_INSTALL: {
-        int64_t t0 = tgc_mono_ms();
-        /* NULL/NULL: nrf_link resolves the shipped image + md5 and the rc_flash
-         * helper from /proc/self/exe. Blocks ~15-30 s while the radio reflashes. */
-        job->ok = rc_nrf_install_firmware(NULL, NULL) == 0;
-        tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "RC firmware install %s after %lld ms",
-                job->ok ? "ok" : "FAILED", (long long)(tgc_mono_ms() - t0));
-        break;
-    }
+    case JOB_FW_INSTALL:
     case JOB_FW_RESTORE: {
         int64_t t0 = tgc_mono_ms();
         char raw_path[TGC_PATH_MAX];
         char md5[33];
-        if (rc_stock_fw_extract(&job->stock_fw, raw_path, sizeof raw_path, md5)) {
-            job->ok = rc_nrf_install_firmware(raw_path, md5) == 0;
+        if (job->kind == JOB_FW_INSTALL) {
+            job->verification = rc_fw_transfer(NULL, NULL, NULL);
+        } else if (rc_stock_fw_extract(&job->stock_fw, raw_path, sizeof raw_path, md5)) {
+            job->verification = rc_fw_transfer(raw_path, md5, job->stock_fw.version);
             (void)unlink(raw_path);
         } else {
-            job->ok = false;
+            job->verification = RC_TRANSFER_FAILED;
         }
-        tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "Stock firmware restore (%s) %s after %lld ms",
-                job->stock_fw.version, job->ok ? "ok" : "FAILED",
+        bool pending = job->verification == RC_VERIFY_REBOOT;
+        tgc_log(pending ? 'I' : 'E', "rc_bridge", "%s transfer %s after %lld ms",
+                job->kind == JOB_FW_INSTALL ? "RC Bridge" : "Stock",
+                pending ? "accepted, awaiting reboot" : "failed or unconfirmed",
                 (long long)(tgc_mono_ms() - t0));
         break;
     }

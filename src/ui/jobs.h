@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+#include "fw_verify.h"
 #include "input.h"
 #include "stock_fw.h"
 
@@ -32,6 +33,8 @@ typedef struct {
     /* Results. */
     bool ok;
     bool fw_stock;
+    rc_verification verification;
+    char expected_version[24];
     int count;
     char fw_version[24];
     rc_ble_device devices[RC_MAX_DEVICES];

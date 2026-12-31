@@ -6,7 +6,7 @@
 > - **Risk of bricking the radio chip (stock remotes unusable):** This mod flashes custom firmware (`RCBR/2.5`) onto the goggles' on-board **Nordic nRF52810** 2.4 GHz RC co-processor. A firmware bug, power loss, mismatched hardware, or an incompatible goggles firmware version can **brick the radio chip or lock it out of DFU mode**, leaving **stock DJI remotes (DJI FPV Remote Controller 3, RC Motion 3, etc.) permanently unusable** unless the chip is physically recovered via SWD or repaired by DJI.
 > - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, restore stock radio firmware directly in the RC Bridge UI (from the goggles' own on-device backup) or via **DJI Assistant 2** (see [Restoring Stock Firmware](#restoring-stock-firmware) below; both paths are verified on Goggles 3).
 > - **Verified platform & hardware lock:** Tested only on **DJI Goggles 3 (`zv902`) firmware `01.00.1600`**. Both the UI and the underlying `rc_flash` helper enforce runtime hardware checks (`zv902` system properties + radio `get_version` string) and refuse to flash untested hardware such as **Goggles N3 (`zv300`)**.
-> - **DJI Goggles N3 (`zv300`) — Do NOT flash (end users) / Developers welcome:** Regular users should **not** attempt to install or flash this mod on **DJI Goggles N3 (`zv300`)** — N3 is currently untested and blocked by the runtime hardware lock to protect your device. **If you are a developer** with a Goggles N3 and accept the bricking risk, feel free to adapt the platform guard (`src/shared/platform_guard.h`) and verified stock allowlist (`src/shared/stock_fw.c`), test both custom flashing and stock recovery on real hardware, and **submit a Pull Request** — contributions are very welcome!
+> - **DJI Goggles N3 (`zv300`) — backup only.** The mod archive still targets Goggles 3 only. [N3 stock backup](#goggles-n3-stock-backup) has been checked offline. N3 flashing and restoration remain disabled.
 > - **Tested aircraft:** Verified on **DJI O4 Air Unit (standard / Lite)**, **DJI O4 Air Unit Pro**, **DJI Avata 2**, and community-reported working on **DJI Neo**. Other air units (e.g. O3 Air Unit) should work in theory.
 > - **Flight safety:** Always **remove propellers** before testing arming, channel mapping, failsafe, or cable hot-replug on the bench.
 > - **Disclaimer:** Provided for educational and interoperability research purposes **"AS IS"** under **AGPL-3.0-or-later**, with no warranty of any kind. You assume all responsibility for hardware damage, flight safety, and compliance with local regulations.
@@ -47,6 +47,14 @@ Thanks to the event-driven real-time relay (`SCHED_FIFO`, zero polling sleep on 
 
 *(Note: Figures above are analytical engineering estimates based on bus speeds, BLE 8.75 ms connection interval, and 1031-byte 8 MHz SPI framing rather than oscilloscope measurements; actual USB latency also depends on your radio's USB HID polling rate.)*
 
+## Goggles N3 stock backup
+
+The N3 backup code recognizes the `zv300` module `1403` update from goggles firmware `01.00.0900`. It checks the complete 88,128-byte `.fw.sig` against the saved package's SHA-256, validates the IM\*H structure and padded payload, then checks radio version `48.00.07.47`, application size (87,512 bytes) and DJI's recorded application MD5. This identifies the known file without authenticating a DJI signing key.
+
+The standalone `rc_bridge --backup-stock` command searches `/blackbox/upgrade/backup`, `part_a` and `part_b` in order. **It writes to device storage when run on goggles.** On N3 it caches the complete package at `/data/tinkerglass/data/rc_bridge/stock_1403_zv300.fw.sig` and reads it back before reporting success. If the upgrade files are unavailable, it validates the cached copy. A direct N3 launch of the UI performs the same backup check and exits before radio probing, controller setup or RC takeover.
+
+The backup contains the radio application update. It excludes the bootloader, radio settings and pairing data. N3 recovery on hardware remains untested. The restore instructions below apply to Goggles 3 only.
+
 ## Restoring Stock Firmware (Re-enabling Stock DJI Remotes)
 
 If you want to stop using RC Bridge and go back to stock DJI remotes (such as DJI FPV Remote Controller 3 or RC Motion 3), you have two options:
@@ -58,7 +66,12 @@ DJI goggles keep their own signed stock radio module (`*_1403_*.fw.sig`) under `
 1. Switch **RC takeover** to **OFF**.
 2. Select **Firmware** in the top row and choose **Restore stock DJI radio firmware**.
 3. Confirm the prompt and wait ~40–60 seconds without powering off.
-4. **Power-cycle the goggles** (full off/on) to boot back into stock radio firmware — your stock DJI remote reconnects without even re-pairing.
+4. When **Transfer accepted** appears, **power-cycle the goggles** (full off/on).
+5. Reopen RC Bridge and wait for **Firmware verified**. The stock radio should report `48.00.00.84` on this G3 release.
+
+The same check applies to custom installation and updates. RC Bridge records the expected firmware type, exact version and current boot ID under `/data/tinkerglass/data/rc_bridge/firmware.pending`. It checks that the record can be saved before starting a transfer. After a successful transfer, the Firmware tile shows **Reboot** until a new boot. The plugin never reboots the goggles automatically.
+
+After reboot, the radio must report the expected version (`RCBR/2.5` for the bundled image). A missing or mismatched reply keeps verification pending and RC takeover off. Reopen RC Bridge to retry the check. An interrupted or unrecorded transfer cannot be confirmed automatically. Check the log before any further firmware operation. This check compares the reported running version and does not read back the flash.
 
 ### Option 2: DJI Assistant 2 Refresh (Fallback)
 
@@ -102,6 +115,14 @@ Run the host-side C unit test suite (requires a sibling `tinkerglass` checkout, 
 ```bash
 TG_PLATFORM_DIR=../tinkerglass bash test/run.sh
 ```
+
+To compare the N3 application byte for byte with a saved image, set `RC_N3_DIR` to a directory containing `zv300_1403_v48.00.07.47_20260113.pro.fw.sig` and `update-payload/zv300_1403_v48.00.07.47_20260113.pro.update-payload.bin`. The host test uses a temporary filesystem, extracts the application in memory, and checks cache failure, corruption, fallback and the N3 restore block. The test reads the originals without changing them.
+
+```bash
+RC_N3_DIR="$PWD/../radio n3" TG_PLATFORM_DIR=../tinkerglass bash test/run.sh
+```
+
+Optionally set `RC_G3_DIR` to a directory with the G3 `zv902_1403_*.fw.sig` and its matching `update-payload/zv902_1403_*.bin`. This exercises the restore worker against a mock flasher that compares the extracted bytes and MD5. The default tests simulate block negotiation, reboot detection, matching versions and error handling without requiring either DJI package.
 
 Rebuild the nRF firmware image (optional — only when modifying `firmware/`):
 
