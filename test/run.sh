@@ -45,6 +45,14 @@ if [ "${RC_G3_DIR:-}" ]; then
     cp "$RC_G3_DIR"/zv902_1403_*.fw.sig "$work/verify-root/blackbox/upgrade/part_a/"
 fi
 TG_ROOT="$work/verify-root" "$work/mock/bin/fw_verify"
+"$cc" "${flags[@]}" -Isrc/ui test/n3.c src/ui/fw_verify.c src/shared/stock_fw.c "$common" \
+    "${libs[@]}" -o "$work/n3"
+TG_ROOT="$work/n3-empty" "$work/n3"
+if [ "${RC_N3_DIR:-}" ]; then
+    mkdir -p "$work/n3-root/blackbox/upgrade/part_b"
+    cp "$RC_N3_DIR"/zv300_1403_*.fw.sig "$work/n3-root/blackbox/upgrade/part_b/"
+    TG_ROOT="$work/n3-root" "$work/n3" "$RC_N3_DIR"/update-payload/zv300_1403_*.bin
+fi
 "$cc" "${flags[@]}" src/relay/*.c src/shared/*.c "$common" "${libs[@]}" -o "$work/rc_relay"
 "$cc" "${flags[@]}" test/relay_ui.c src/ui/relay_client.c src/shared/{input,usb_input,channels,config,stock_fw}.c \
     "$common" "${libs[@]}" -o "$work/relay_ui"

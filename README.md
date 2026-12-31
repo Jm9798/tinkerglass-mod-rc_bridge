@@ -5,8 +5,8 @@
 > - **Experimental / Testing Stage:** This project is still in **alpha / experimental testing**. Do **not** install or flash it unless you fully understand and accept the risk of damaging your goggles.
 > - **Risk of bricking the radio chip (stock remotes unusable):** This mod flashes custom firmware (`RCBR/2.5`) onto the goggles' on-board **Nordic nRF52810** 2.4 GHz RC co-processor. A firmware bug, power loss, mismatched hardware, or an incompatible goggles firmware version can **brick the radio chip or lock it out of DFU mode**, leaving **stock DJI remotes (DJI FPV Remote Controller 3, RC Motion 3, etc.) permanently unusable** unless the chip is physically recovered via SWD or repaired by DJI.
 > - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, restore stock radio firmware directly in the RC Bridge UI (from the goggles' own on-device backup) or via **DJI Assistant 2** (see [Restoring Stock Firmware](#restoring-stock-firmware) below; both paths are verified on Goggles 3).
-> - **Verified platform & hardware lock:** Tested only on **DJI Goggles 3 (`zv902`) firmware `01.00.1600`**. Both the UI and the underlying `rc_flash` helper enforce runtime hardware checks (`zv902` system properties + radio `get_version` string) and refuse to flash untested hardware such as **Goggles N3 (`zv300`)**.
-> - **DJI Goggles N3 (`zv300`) — backup only.** The mod archive still targets Goggles 3 only. [N3 stock backup](#goggles-n3-stock-backup) has been checked offline. N3 flashing and restoration remain disabled.
+> - **DJI Goggles 3 (`zv902`)** — The standard build targets firmware `01.00.1600`. The UI and `rc_flash` enforce the G3 hardware checks and refuse to flash Goggles N3.
+> - **DJI Goggles N3 (`zv300`)** — A separate [N3 stock test build](n3/README.md) completed a same-version stock restore on one N3. Custom firmware remains disabled on N3.
 > - **Tested aircraft:** Verified on **DJI O4 Air Unit (standard / Lite)**, **DJI O4 Air Unit Pro**, **DJI Avata 2**, and community-reported working on **DJI Neo**. Other air units (e.g. O3 Air Unit) should work in theory.
 > - **Flight safety:** Always **remove propellers** before testing arming, channel mapping, failsafe, or cable hot-replug on the bench.
 > - **Disclaimer:** Provided for educational and interoperability research purposes **"AS IS"** under **AGPL-3.0-or-later**, with no warranty of any kind. You assume all responsibility for hardware damage, flight safety, and compliance with local regulations.
@@ -49,11 +49,13 @@ Thanks to the event-driven real-time relay (`SCHED_FIFO`, zero polling sleep on 
 
 ## Goggles N3 stock backup
 
+The [N3 stock test build](n3/README.md) `0.3.4-n3.3` verified the backup, restored stock radio firmware `48.00.07.47` over the same version and confirmed the running version after reboot. The tester then confirmed that the **DJI Motion Controller worked with a DJI Neo 1** using those goggles.
+
 The N3 backup code recognizes the `zv300` module `1403` update from goggles firmware `01.00.0900`. It checks the complete 88,128-byte `.fw.sig` against the saved package's SHA-256, validates the IM\*H structure and padded payload, then checks radio version `48.00.07.47`, application size (87,512 bytes) and DJI's recorded application MD5. This identifies the known file without authenticating a DJI signing key.
 
-The standalone `rc_bridge --backup-stock` command searches `/blackbox/upgrade/backup`, `part_a` and `part_b` in order. **It writes to device storage when run on goggles.** On N3 it caches the complete package at `/data/tinkerglass/data/rc_bridge/stock_1403_zv300.fw.sig` and reads it back before reporting success. If the upgrade files are unavailable, it validates the cached copy. A direct N3 launch of the UI performs the same backup check and exits before radio probing, controller setup or RC takeover.
+In the standard build, `rc_bridge --backup-stock` searches `/blackbox/upgrade/backup`, `part_a` and `part_b` in order. **It writes to device storage when run on goggles.** On N3 it caches the complete package at `/data/tinkerglass/data/rc_bridge/stock_1403_zv300.fw.sig` and reads it back before reporting success. If the upgrade files are unavailable, it validates the cached copy. Opening the standard UI on N3 performs the same backup check and exits before radio probing, controller setup or RC takeover.
 
-The backup contains the radio application update. It excludes the bootloader, radio settings and pairing data. N3 recovery on hardware remains untested. The restore instructions below apply to Goggles 3 only.
+The backup contains the radio application update. It excludes the bootloader, radio settings and pairing data. N3 recovery from custom firmware remains untested. The restore instructions below apply to Goggles 3 only.
 
 ## Restoring Stock Firmware (Re-enabling Stock DJI Remotes)
 

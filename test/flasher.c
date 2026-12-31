@@ -94,6 +94,13 @@ int main(void) {
     duss_msg_t *reply = (duss_msg_t *)raw;
     reply->len = sizeof g3_ver - 1;
     memcpy(reply->data, g3_ver, reply->len);
+    assert(valid_reply(reply, reply->len, sizeof raw));
+    assert(valid_reply(reply, HDR + reply->len, sizeof raw));
+    assert(!valid_reply(reply, reply->len - 1, sizeof raw));
+    assert(!valid_reply(reply, HDR + reply->len - 1, sizeof raw));
+    assert(!valid_reply(reply, reply->len, HDR + reply->len - 1));
+    assert(!valid_reply(reply, reply->len, HDR - 1));
+    assert(!valid_reply(reply, UINT32_MAX, sizeof raw));
     char ver[24];
     assert(stock_version(reply, ver) && !strcmp(ver, "48.00.00.84"));
     reply->len = 25;

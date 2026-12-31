@@ -17,6 +17,10 @@ typedef enum {
 
 /* NULL arguments select the bundled RC Bridge image. */
 rc_verification rc_fw_transfer(const char *path, const char *md5, const char *stock_version);
+/* Record an attempt before dispatch and its acceptance after the final ACK.
+ * Each caller is responsible for platform and image checks. */
+rc_verification rc_fw_record_transfer(const char *target, bool stock,
+                                      rc_verification (*send_image)(void *), void *context);
 rc_verification rc_fw_verify(rc_nrf_probe_status actual, const char *version, char expected[24]);
 
 #endif

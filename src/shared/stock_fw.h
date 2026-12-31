@@ -10,8 +10,8 @@
  * package on-device enables one-click stock radio restoration without
  * bundling proprietary DJI binaries or requiring DJI Assistant 2.
  *
- * Discovery also accepts the known Goggles N3 update for backup only.
- * The restore allowlist and flash staging remain restricted to Goggles 3.
+ * The standard restore allowlist and flash staging remain restricted to
+ * Goggles 3. The separate N3 test build reads only its pinned backup.
  */
 #ifndef RC_STOCK_FW_H
 #define RC_STOCK_FW_H
@@ -63,6 +63,10 @@ void rc_stock_fw_md5_hex(const uint8_t *data, size_t len, char out[33]);
  * means a package was found. Check cache_verified for backup success.
  * Discovery alone never authorizes a restore. */
 bool rc_stock_fw_find(rc_stock_fw_info *out, bool cache_backup);
+
+/* Read a fresh copy from the fixed N3 cache. Only use the payload within
+ * these same bytes after successful package and device checks. */
+bool rc_stock_fw_read_n3_cache(uint8_t pkg[RC_STOCK_MAX_PKG], rc_stock_fw_info *info);
 
 /* For restore only. Re-read and re-validate the allowlisted package at
  * info->source_path, write the exact unpadded raw nRF .bin to a scratch file

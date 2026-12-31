@@ -1,0 +1,38 @@
+{
+  "schema": 3,
+  "id": "rc_bridge",
+  "name": "RC Bridge N3 Stock Test",
+  "version": "0.3.4-n3.3",
+  "sdk": "^1.1.0",
+  "platforms": { "zv300": "1.0.900" },
+  "summary": "Experimental same-version stock GFSK radio restore test for Goggles N3.",
+  "description": "Checks the running stock radio and backs up the local DJI module 1403 package. Only offers to reinstall 48.00.07.47 on a matching N3 radio with explicit confirmation. Experimental. A failed transfer can leave the radio unusable.",
+  "authors": [{ "name": "Jm9798", "github": "https://github.com/Jm9798" }],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge",
+    "issues": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge/issues"
+  },
+  "maturity": "alpha",
+  "default": false,
+  "requires": { "core.menu": "^1.0.0", "core.display": "^1.0.0" },
+  "capabilities": [
+    "reads the running N3 radio version and backs up the verified DJI package",
+    "reinstalls stock N3 radio firmware 48.00.07.47 only after confirmation",
+    "checks the running radio version after power cycling"
+  ],
+  "build": {
+    "bins": {
+      "rc_bridge": {
+        "src": ["n3/restore.c", "src/shared/stock_fw.c", "src/ui/fw_verify.c"],
+        "include": ["src/shared", "src/ui"],
+        "use": ["ui"],
+        "libs": ["dl"]
+      }
+    }
+  },
+  "assets": ["assets/icon.rgba"],
+  "menu": [
+    { "label": "N3 Stock Test", "subtitle": "Experimental radio restore", "icon": "assets/icon.rgba", "run": "rc_bridge", "priority": 710, "kind": "app", "page_label": "Open" }
+  ]
+}

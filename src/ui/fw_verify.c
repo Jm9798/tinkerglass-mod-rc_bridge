@@ -6,8 +6,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "../../firmware/rc_commands.h"
-#include "platform_guard.h"
 #include "tgc.h"
 
 /* The radio needs a full power cycle. A new UI process alone is insufficient,
@@ -25,10 +23,9 @@ static void record_path(char path[TGC_PATH_MAX]) {
     tgc_join(path, TGC_PATH_MAX, TG_PATH_DATA, "rc_bridge/firmware.pending");
 }
 
-rc_verification rc_fw_transfer(const char *path, const char *md5, const char *stock_version) {
-    const char *target = stock_version ? stock_version : RC_PROBE_REPLY;
-    if (!rc_platform_flash_allowed(NULL, 0) || !*target || strlen(target) >= 24 ||
-        (stock_version ? (!path || !md5) : (path || md5))) return RC_TRANSFER_FAILED;
+rc_verification rc_fw_record_transfer(const char *target, bool stock,
+                                      rc_verification (*send_image)(void *), void *context) {
+    if (!target || !*target || strlen(target) >= 24 || !send_image) return RC_TRANSFER_FAILED;
 
     char boot[64], dir[TGC_PATH_MAX], file[TGC_PATH_MAX], record[112];
     tgc_join(dir, sizeof dir, TG_PATH_DATA, "rc_bridge");
@@ -38,11 +35,13 @@ rc_verification rc_fw_transfer(const char *path, const char *md5, const char *st
     /* Preflight persistent storage before calling the flasher. Never confirm a
      * transfer interrupted before its final acknowledgement. */
     int n = snprintf(record, sizeof record, "0 %s %s %s\n", boot,
-                     stock_version ? "stock" : "custom", target);
+                     stock ? "stock" : "custom", target);
     if (n <= 0 || (size_t)n >= sizeof record || tgc_write_atomic(file, record, n, 0600) != 0)
         return RC_VERIFY_UNAVAILABLE;
     tgc_log('I', "rc_bridge", "Target radio version %s. Verification requires a new boot.", target);
-    if (rc_nrf_install_firmware(path, md5) != 0) {
+    rc_verification result = send_image(context);
+    if (result == RC_VERIFY_INCOMPLETE) return result;
+    if (result != RC_VERIFY_REBOOT) {
         (void)unlink(file);
         return RC_TRANSFER_FAILED;
     }

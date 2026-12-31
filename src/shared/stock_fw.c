@@ -244,7 +244,7 @@ bool rc_stock_fw_validate(const uint8_t *buf, size_t size, const char *platform,
     return true;
 }
 
-/* N3 01.00.0900 backup only. Pin the saved .fw.sig, including the header
+/* N3 01.00.0900 backup. Pin the saved .fw.sig, including the header
  * and signature bytes outside the payload checksum. */
 static bool validate_backup(const uint8_t *buf, size_t size, const char *platform,
                             rc_stock_fw_info *info) {
@@ -426,6 +426,15 @@ bool rc_stock_fw_find(rc_stock_fw_info *out, bool cache_backup) {
     cand.cache_verified = true;
     if (out) *out = cand;
     return true;
+}
+
+bool rc_stock_fw_read_n3_cache(uint8_t pkg[RC_STOCK_MAX_PKG], rc_stock_fw_info *info) {
+    char platform[48], path[TGC_PATH_MAX];
+    size_t size;
+    return pkg && info && rc_detect_device_platform(platform, sizeof platform) &&
+           !strcmp(platform, "zv300") && cache_path_for(platform, path, sizeof path, false) &&
+           read_file_bounded(path, pkg, RC_STOCK_MAX_PKG, &size) &&
+           validate_backup(pkg, size, platform, info);
 }
 
 bool rc_stock_fw_extract(const rc_stock_fw_info *info, char *raw_path_out,

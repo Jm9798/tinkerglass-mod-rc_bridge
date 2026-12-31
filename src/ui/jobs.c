@@ -6,9 +6,26 @@
 
 #include "ble_radio.h"
 #include "nrf_link.h"
+#include "platform_guard.h"
+#include "../../firmware/rc_commands.h"
 #include "tgc.h"
 
 enum { SCAN_MS = 1800 };
+
+struct image_args { const char *path, *md5; };
+
+static rc_verification install_image(void *context) {
+    const struct image_args *image = context;
+    return rc_nrf_install_firmware(image->path, image->md5) == 0 ? RC_VERIFY_REBOOT : RC_TRANSFER_FAILED;
+}
+
+rc_verification rc_fw_transfer(const char *path, const char *md5, const char *stock_version) {
+    if (!rc_platform_flash_allowed(NULL, 0) ||
+        (stock_version ? (!path || !md5) : (path || md5))) return RC_TRANSFER_FAILED;
+    struct image_args image = {path, md5};
+    return rc_fw_record_transfer(stock_version ? stock_version : RC_PROBE_REPLY,
+                                 stock_version != NULL, install_image, &image);
+}
 
 static void *run(void *arg) {
     rc_job *job = arg;
