@@ -9,6 +9,51 @@ void tgc_log(char level, const char *component, const char *fmt, ...) {
 static uint8_t frame[13];
 static enum { VALID, TIMEOUT, TRUNCATED, WRONG_VERSION } response;
 
+/* Simulate a competing bind after the preflight check, during client setup. */
+static int contender = -1;
+static bool fail_create;
+static int mock_init(void *sk) { (void)sk; return 0; }
+static const char *mock_cfg(void) { return "test"; }
+static int mock_route(const char *cfg, const char *app, const char *name, uint16_t *host, void *rt) {
+    (void)cfg; (void)app; (void)name; (void)rt;
+    *host = RC_DIAG_HOST;
+    return 0;
+}
+static void mock_destroy(void *rt) { (void)rt; }
+static int fail_client(void) {
+    if (contender >= 0)
+        assert(bind(contender, (const struct sockaddr *)&rc_diag_addr, RC_DIAG_LEN) == 0);
+    return -1;
+}
+static int mock_create(void *rt, uint16_t host, void *a, void *b, void *ctx, void **client) {
+    (void)rt; (void)host; (void)a; (void)b; (void)ctx;
+    if (fail_create) return fail_client();
+    *client = &api;
+    return 0;
+}
+static int mock_start(void *client) { assert(client == &api); return fail_client(); }
+
+static void test_client_failure(void) {
+    g_loaded = true;
+    api.sk_init = mock_init;
+    api.cfg_name = mock_cfg;
+    api.rt_create = mock_route;
+    api.rt_destroy = mock_destroy;
+    api.cl_create = mock_create;
+    api.cl_start = mock_start;
+    for (int i = 0; i < 2; ++i) {
+        rc_nrf_link link;
+        fail_create = i == 0;
+        assert(!rc_nrf_link_open(&link) && link.diag == RC_DIAG_ERROR);
+        contender = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        assert(contender >= 0);
+        assert(!rc_nrf_link_open(&link) && link.diag == RC_DIAG_BUSY);
+        assert(!link.ready && !g_duss_client);
+        close(contender);
+        contender = -1;
+    }
+}
+
 static int mock_send(void *client, duss_msg_t *request, uint32_t timeout,
                      void *response_buf, uint32_t *size) {
     (void)client; (void)timeout;
@@ -48,6 +93,7 @@ int main(void) {
     assert(rc_nrf_link_probe(&link) && strcmp(link.version, RC_PROBE_REPLY) == 0);
     for (response = TIMEOUT; response <= WRONG_VERSION; ++response)
         assert(!rc_nrf_link_probe(&link));
+    test_client_failure();
     /* Reopening a cached client must not mistake our own socket for a conflict. */
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     assert(fd >= 0 && bind(fd, (const struct sockaddr *)&rc_diag_addr, RC_DIAG_LEN) == 0);
@@ -55,5 +101,5 @@ int main(void) {
     g_duss_client = &api;
     assert(rc_nrf_link_open(&link) && link.diag == RC_DIAG_OK && link.client == &api);
     close(fd);
-    puts("RC message bounds and firmware probe OK");
+    puts("RC message bounds, firmware probe and client setup conflicts OK");
 }

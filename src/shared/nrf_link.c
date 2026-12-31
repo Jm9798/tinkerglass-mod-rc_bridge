@@ -92,7 +92,13 @@ bool rc_nrf_link_open(rc_nrf_link *link) {
     r = api.cl_create(rt, host, a1, a2, NULL, &cl);
     if (!r) r = api.cl_start(cl);
     api.rt_destroy(rt);
-    if (r) { tgc_log('E', "rc_bridge", "nrf_link: client %d", r); return false; }
+    if (r) {
+        /* Another app may have claimed test/diag since the initial check.
+         * Stop this takeover even if the address has already been released. */
+        link->diag = rc_diag_check() == RC_DIAG_BUSY ? RC_DIAG_BUSY : RC_DIAG_ERROR;
+        tgc_log('E', "rc_bridge", "nrf_link: client %d, %s", r, rc_diag_problem(link->diag));
+        return false;
+    }
     link->diag = rc_diag_verify_owner();
     if (link->diag != RC_DIAG_OK) {
         tgc_log('W', "rc_bridge", "nrf_link: %s", rc_diag_problem(link->diag));
