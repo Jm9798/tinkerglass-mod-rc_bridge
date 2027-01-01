@@ -10,9 +10,8 @@
  * package on-device enables one-click stock radio restoration without
  * bundling proprietary DJI binaries or requiring DJI Assistant 2.
  *
- * Safety policy: only extracted raw binaries matching a hardware-verified
- * allowlist entry (platform + version + exact raw size + raw MD5) are ever
- * accepted for in-app flashing.
+ * The standard restore allowlist and flash staging remain restricted to
+ * Goggles 3. The separate N3 test build reads only its pinned backup.
  */
 #ifndef RC_STOCK_FW_H
 #define RC_STOCK_FW_H
@@ -37,6 +36,7 @@ typedef struct {
     uint32_t raw_size;              /* Unpadded nRF app image size (e.g. 67652) */
     uint32_t payload_off;           /* Payload offset inside .fw.sig (0x260) */
     bool from_cache;                /* True when loaded from mod data cache */
+    bool cache_verified;            /* A copy was read back and verified in the cache */
 } rc_stock_fw_info;
 
 /* Parse and structurally validate an in-memory IM*H v2 1403/GFSK package:
@@ -49,23 +49,26 @@ bool rc_stock_fw_parse_imah(const uint8_t *buf, size_t size, rc_stock_fw_info *i
  * matches a hardware-verified entry in the stock firmware allowlist. */
 bool rc_stock_fw_is_allowlisted(const char *platform, const rc_stock_fw_info *info);
 
-/* Full validation required before caching or flashing: IM*H structural/SHA-256
- * verification PLUS strict verified-MD5 allowlist match for `platform`
- * (NULL uses the current platform). */
+/* Restore validation requires a hardware-verified allowlist match in addition
+ * to the IM*H checks. Backup-only N3 packages always fail this check. */
 bool rc_stock_fw_validate(const uint8_t *buf, size_t size, const char *platform,
                           rc_stock_fw_info *info);
 
 /* Compute lowercase 32-char hexadecimal MD5 digest (for rc_flash). */
 void rc_stock_fw_md5_hex(const uint8_t *data, size_t len, char out[33]);
 
-/* Scan /blackbox/upgrade/{backup,part_a,part_b} and the mod's data cache for
- * an allowlisted stock 1403 package matching the current platform (TG_PLATFORM,
- * or $RC_STOCK_PLATFORM in host tests). When cache_backup is true and a valid
- * package is found in /blackbox/upgrade, stores a verified copy under
- * TG_PATH_DATA/rc_bridge/. */
+/* Scan /blackbox/upgrade/{backup,part_a,part_b} and the mod data cache for
+ * a known stock 1403 package for the current platform. With cache_backup,
+ * try to save a verified copy under TG_PATH_DATA/rc_bridge/. A true return
+ * means a package was found. Check cache_verified for backup success.
+ * Discovery alone never authorizes a restore. */
 bool rc_stock_fw_find(rc_stock_fw_info *out, bool cache_backup);
 
-/* Re-read and re-validate (including strict allowlist MD5 check) the package at
+/* Read a fresh copy from the fixed N3 cache. Only use the payload within
+ * these same bytes after successful package and device checks. */
+bool rc_stock_fw_read_n3_cache(uint8_t pkg[RC_STOCK_MAX_PKG], rc_stock_fw_info *info);
+
+/* For restore only. Re-read and re-validate the allowlisted package at
  * info->source_path, write the exact unpadded raw nRF .bin to a scratch file
  * under TG_PATH_RUN/rc_bridge/, and write its path and 32-char hex MD5.
  * Caller should unlink(raw_path_out) when done. */

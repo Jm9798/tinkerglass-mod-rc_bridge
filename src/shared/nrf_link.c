@@ -191,15 +191,19 @@ static rc_nrf_probe_status probe_isolated_once(char *ver_out, size_t ver_sz) {
     }
     close(out[1]);
     char found_ver[24] = {0};
+    rc_nrf_probe_status found = RC_PROBE_NONE;
     FILE *stream = fdopen(out[0], "r");
     if (stream) {
         char line[256];
         while (fgets(line, sizeof line, stream)) {
-            char *hit = strstr(line, RC_PROBE_PREFIX);
-            if (hit) {
-                hit[strcspn(hit, "\r\n ")] = '\0';
-                snprintf(found_ver, sizeof found_ver, "%s", hit);
-            }
+            line[strcspn(line, "\r\n")] = '\0';
+            bool stock = strncmp(line, "Stock ", 6) == 0;
+            if (!stock && strncmp(line, RC_PROBE_PREFIX, sizeof RC_PROBE_PREFIX - 1)) continue;
+            const char *version = stock ? line + 6 : line;
+            size_t len = strlen(version);
+            if (!len || len >= sizeof found_ver) continue;
+            memcpy(found_ver, version, len + 1);
+            found = stock ? RC_PROBE_STOCK : RC_PROBE_CUSTOM;
         }
         fclose(stream);
     } else {
@@ -210,14 +214,13 @@ static rc_nrf_probe_status probe_isolated_once(char *ver_out, size_t ver_sz) {
     do { waited = waitpid(pid, &st, 0); } while (waited < 0 && errno == EINTR);
     if (waited != pid || !WIFEXITED(st)) return RC_PROBE_NONE;
     int code = WEXITSTATUS(st);
-    if (code == 0) {
-        if (ver_out && ver_sz && found_ver[0])
-            snprintf(ver_out, ver_sz, "%s", found_ver);
-        return RC_PROBE_CUSTOM;
-    }
     if (code == RC_DIAG_BUSY) return RC_PROBE_BUSY;
     if (code == RC_DIAG_ERROR) return RC_PROBE_DIAG_ERROR;
-    return code == 2 ? RC_PROBE_STOCK : RC_PROBE_NONE;
+    if ((found == RC_PROBE_CUSTOM && code != 0) ||
+        (found == RC_PROBE_STOCK && code != 2)) return RC_PROBE_NONE;
+    if (ver_out && ver_sz && found != RC_PROBE_NONE)
+        snprintf(ver_out, ver_sz, "%s", found_ver);
+    return found;
 }
 
 rc_nrf_probe_status rc_nrf_probe_isolated(char *ver_out, size_t ver_sz) {
@@ -300,7 +303,7 @@ int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
     int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     if (code == RC_DIAG_BUSY || code == RC_DIAG_ERROR) return code;
     int ok = code == 0;
-    tgc_log(ok ? 'I' : 'E', "rc_bridge", "nrf_link: flash %s (exit %d)",
-            ok ? "OK" : "FAILED", code);
+    tgc_log(ok ? 'I' : 'E', "rc_bridge", "nrf_link: transfer %s (exit %d)",
+            ok ? "accepted, verification pending" : "FAILED", code);
     return ok ? 0 : -1;
 }

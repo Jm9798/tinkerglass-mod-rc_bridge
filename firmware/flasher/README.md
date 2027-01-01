@@ -1,26 +1,26 @@
 # Fast nRF Flasher (`rc_flash`)
 
-`fast_flash.c` streams an unsigned nRF52810 binary image over a single DUSS connection to `dji_gfsk_agent` (`0x0e03`) using the standard 108-byte block upgrade sequence (`0x07` → `0x0c` → `0x08` → `0x09` → `0x0a` + MD5).
+`fast_flash.c` transfers an nRF52810 application over one DUSS connection to `dji_gfsk_agent` (`0x0e03`). It reads the little-endian 16-bit block size following the status byte in the V1 `0x08` reply. A missing, truncated, zero or unsupported size stops the transfer before the first data block. The supported range is 1–108 bytes. Only the last block can be shorter than the negotiated size.
 
 ## Usage (on device)
 
-Probe installed firmware:
+Probe the running firmware with
 
 ```sh
 rc_flash --probe
 ```
 
-- Exit `0`: prints `RCBR/x.y` (custom firmware active)
-- Exit `2`: prints `Stock` (stock radio firmware active)
-- Exit `1`: no response (e.g. bootloader/DFU mode)
+- Exit `0` prints the custom version, such as `RCBR/2.5`.
+- Exit `2` prints the stock version, such as `Stock 48.00.00.84`.
+- Exit `1` indicates no valid response.
 
-Flash an image:
+The transfer command is
 
 ```sh
 rc_flash <image.bin> <32-char-md5-hex>
 ```
 
-Power-cycle the goggles after flashing completes.
+Exit `0` means the loader acknowledged the transfer. Power-cycle the goggles and compare the probe result with the intended version. The RC Bridge UI tracks this automatically for transfers it starts when you reopen the app after the power cycle. Standalone transfers require a manual version check.
 
 ## DUSS address check
 

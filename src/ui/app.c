@@ -18,6 +18,7 @@
  * Bluetooth OFF unless a relay is running. While takeover is ON the controller and the
  * channels are locked.
  */
+#include "instance.h"
 #include <errno.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -277,6 +278,53 @@ static int first_found_entry(app *a) {
     return 0;
 }
 
+static void reboot_notice(app *a) {
+    notify(a, "Transfer accepted", "Power off the goggles, turn them back on and reopen RC Bridge "
+           "to verify the running radio firmware.");
+}
+
+/* A transfer acknowledgement alone never sets RC_FW_OK or RC_FW_STOCK. */
+static void firmware_result(app *a) {
+    const rc_job *job = &a->job;
+    a->fw_version[0] = '\0';
+    a->fw_state = RC_FW_UNVERIFIED;
+    switch (job->verification) {
+    case RC_VERIFY_NONE:
+    case RC_VERIFY_CONFIRMED:
+        a->fw_state = job->ok ? RC_FW_OK : (job->fw_stock ? RC_FW_STOCK : RC_FW_UNKNOWN);
+        snprintf(a->fw_version, sizeof a->fw_version, "%s", job->fw_version);
+        if (job->verification == RC_VERIFY_CONFIRMED)
+            notify(a, "Firmware verified", "The radio is running %s%s after reboot.",
+                   job->fw_stock ? "stock DJI firmware " : "", job->fw_version);
+        break;
+    case RC_VERIFY_REBOOT:
+        a->fw_state = RC_FW_REBOOT;
+        reboot_notice(a);
+        break;
+    case RC_VERIFY_NO_REPLY:
+        notify(a, "Firmware unverified", "No radio reply after reboot. Expected %s. "
+               "Reopen RC Bridge to check again.", job->expected_version);
+        break;
+    case RC_VERIFY_MISMATCH:
+        notify(a, "Firmware mismatch", "Expected %s. The radio reported %s%s. "
+               "RC takeover stays off.", job->expected_version,
+               job->fw_stock ? "stock " : "", job->fw_version);
+        break;
+    case RC_VERIFY_INCOMPLETE:
+        notify(a, "Transfer unconfirmed", "The transfer result could not be recorded. "
+               "Power-cycle the goggles and check the log before retrying.");
+        break;
+    case RC_VERIFY_UNAVAILABLE:
+        notify(a, "Verification unavailable", "Could not access the boot ID or verification record. "
+               "Check device storage and reopen RC Bridge.");
+        break;
+    case RC_TRANSFER_FAILED:
+        a->fw_state = RC_FW_FAILED;
+        notify(a, "Firmware transfer failed", "Radio state is unknown. Check the log before retrying.");
+        break;
+    }
+}
+
 static void job_finished(app *a, rc_job_kind kind) {
     rc_job *job = &a->job;
     a->redraw = true;
@@ -327,45 +375,22 @@ static void job_finished(app *a, rc_job_kind kind) {
         }
         break;
     case JOB_FW_PROBE:
-        a->fw_state = job->ok ? RC_FW_OK : (job->fw_stock ? RC_FW_STOCK : RC_FW_UNKNOWN);
-        snprintf(a->fw_version, sizeof a->fw_version, "%s", job->ok ? job->fw_version : "");
+        firmware_result(a);
         /* Discover and cache the goggles' own stock 1403 package while available. */
         a->has_stock_fw = rc_stock_fw_find(&a->stock_fw, true);
         break;
     case JOB_FW_CHECK:
-        a->fw_state = job->ok ? RC_FW_OK : (job->fw_stock ? RC_FW_STOCK : RC_FW_UNKNOWN);
-        snprintf(a->fw_version, sizeof a->fw_version, "%s", job->ok ? job->fw_version : "");
-        if (job->ok)
+        firmware_result(a);
+        if (a->fw_state == RC_FW_OK)
             (void)takeover_on(a);
-        else
+        else if (job->verification == RC_VERIFY_NONE)
             notify(a, "RC takeover",
                    job->fw_stock ? "Stock radio firmware detected. Install RC firmware first."
                                  : "No compatible RC firmware reply. Check radio status or reboot goggles.");
         break;
     case JOB_FW_INSTALL:
-        a->fw_state = job->ok ? RC_FW_OK : RC_FW_FAILED;
-        if (job->ok) {
-            snprintf(a->fw_version, sizeof a->fw_version, "Reboot goggles");
-            notify(a, "Firmware installed - Reboot required",
-                   "Flash complete! Power off the goggles and turn them back on to boot the new RC firmware.");
-        } else {
-            a->fw_version[0] = '\0';
-            notify(a, "Firmware install failed",
-                   "Firmware transfer failed. Radio state is unknown. Check the log before retrying.");
-        }
-        break;
     case JOB_FW_RESTORE:
-        a->fw_state = job->ok ? RC_FW_STOCK : RC_FW_FAILED;
-        if (job->ok) {
-            snprintf(a->fw_version, sizeof a->fw_version, "Reboot goggles");
-            notify(a, "Stock firmware restored - Reboot required",
-                   "Restore complete (v%s)! Power off the goggles and turn them back on to re-enable stock DJI remotes.",
-                   job->stock_fw.version);
-        } else {
-            a->fw_version[0] = '\0';
-            notify(a, "Stock restore failed",
-                   "Could not restore stock radio firmware. Check the log, or refresh via DJI Assistant 2.");
-        }
+        firmware_result(a);
         break;
     }
 }
@@ -448,6 +473,8 @@ static void open_devices(app *a) {
 static void toggle_takeover(app *a) {
     if (a->takeover_on) {
         takeover_off(a);
+    } else if (a->fw_state == RC_FW_REBOOT) {
+        reboot_notice(a);
     } else if (a->input.fd < 0) {
         notify(a, "RC takeover", "Connect a controller first: Controller in the top row.");
     } else if (a->plan.status != RC_PLAN_OK) {
@@ -512,6 +539,10 @@ static void confirm_restore_stock(app *a) {
 /* Flash (or restore stock) firmware onto the RC radio. Refused while takeover is on,
  * since flashing restarts the radio, and refused on any non-Goggles-3 hardware. */
 static void install_firmware(app *a) {
+    if (a->fw_state == RC_FW_REBOOT) {
+        reboot_notice(a);
+        return;
+    }
     if (a->takeover_on) {
         notify(a, "Firmware", "Switch RC takeover OFF before changing radio firmware.");
         return;
@@ -873,23 +904,36 @@ static void run(app *a) {
     }
 }
 
-/* One UI at a time (abstract socket, gone with the process). */
-static int instance_lock(void) {
-    static const char name[] = "tinkerglass.rc_bridge";
-    struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    memcpy(addr.sun_path + 1, name, sizeof name - 1);
-    socklen_t size = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + sizeof name);
-    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (fd >= 0 && bind(fd, (const struct sockaddr *)&addr, size) == 0) return fd;
-    if (fd >= 0) close(fd);
-    return -1;
+/* Filesystem only. Do not initialize a controller, probe the radio, or
+ * start the relay when all we need is the stock upgrade package. */
+static int backup_stock(tg_ui *ui) {
+    rc_stock_fw_info info = {0};
+    char message[224];
+    bool found = rc_stock_fw_find(&info, true);
+    if (!found)
+        snprintf(message, sizeof message, "No matching stock radio update was found.");
+    else if (!info.cache_verified)
+        snprintf(message, sizeof message, "Found radio v%s but could not verify the cached copy.",
+                 info.version);
+    else
+        snprintf(message, sizeof message,
+                 "Verified the cached %s radio update v%s (%u application bytes).",
+                 info.platform, info.version, info.raw_size);
+
+    if (ui) {
+        (void)tg_ui_detail(ui, "Goggles N3 backup only", message, info.cache_verified ? 0 : 1);
+    } else {
+        fprintf(info.cache_verified ? stdout : stderr, "%s\n", message);
+    }
+    return info.cache_verified ? 0 : 1;
 }
 
 int main(int argc, char **argv) {
     static app a;   /* Large (channel tables); keep it off the stack. */
+    if (argc == 2 && strcmp(argv[1], "--backup-stock") == 0) return backup_stock(NULL);
     a.demo = argc == 2 && strcmp(argv[1], "--demo") == 0;
     if (argc != 1 && !a.demo) {
-        fprintf(stderr, "Usage: %s [--demo]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--demo | --backup-stock]\n", argv[0]);
         return 2;
     }
 
@@ -900,6 +944,15 @@ int main(int argc, char **argv) {
     if (!a.ui) {
         close(a.instance_fd);
         return 1;
+    }
+
+    char platform[48];
+    if (!a.demo && rc_detect_device_platform(platform, sizeof platform) &&
+        strcmp(platform, "zv300") == 0) {
+        int result = backup_stock(a.ui);
+        tg_ui_close(a.ui);
+        close(a.instance_fd);
+        return result;
     }
 
     rc_config_load(&a.cfg);

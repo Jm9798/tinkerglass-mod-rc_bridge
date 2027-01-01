@@ -30,7 +30,7 @@ typedef enum {
 } rc_nrf_probe_status;
 /* Probe nRF firmware in a short-lived child process (rc_flash --probe) so the UI
  * process never claims the singleton DUSS host 0x1e07 needed by rc_relay.
- * If ver_out != NULL and RC_PROBE_CUSTOM is returned, writes version (e.g. "RCBR/2.4"). */
+ * Returns the running version for both custom ("RCBR/2.5") and stock ("48.00.00.84"). */
 rc_nrf_probe_status rc_nrf_probe_isolated(char *ver_out, size_t ver_sz);
 /* Send one 13-byte stick frame (STICK DUML); also keeps the firmware alive. */
 bool rc_nrf_link_send(rc_nrf_link *link, const uint8_t payload[13]);
@@ -40,8 +40,8 @@ bool rc_nrf_link_keepalive(rc_nrf_link *link);
 bool rc_nrf_link_signal(rc_nrf_link *link, uint8_t rssi_abs, uint8_t quality);
 void rc_nrf_link_close(rc_nrf_link *link);
 
-/* One-shot flash. 0 on success, RC_DIAG_BUSY/ERROR if blocked before DFU,
- * or -1 on other failures. */
+/* One-shot flash. 0 means transfer acknowledged (UI verifies version after reboot),
+ * RC_DIAG_BUSY/ERROR if blocked before DFU, or -1 on other failures. */
 int rc_nrf_install_firmware(const char *image_path, const char *md5hex);
 
 #endif

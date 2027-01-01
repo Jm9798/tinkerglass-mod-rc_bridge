@@ -92,6 +92,10 @@ int main(void) {
     assert(lock >= 0 && flock(lock, LOCK_EX) == 0);
     tgc_join(path, sizeof path, TG_PATH_RUN, TG_FILE_SESSION);
     assert(tgc_write_str(path, "mode=test tgd=2 ui=3 started=123") == 0);
+    tgc_path(path, sizeof path, "/proc/sys/kernel/random");
+    assert(tgc_mkdirs(path, 0700) == 0);
+    tgc_path(path, sizeof path, "/proc/sys/kernel/random/boot_id");
+    assert(tgc_write_str(path, "relay-ui-boot\n") == 0);
 
     int att[2], hci[2];
     assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, att) == 0);

@@ -6,9 +6,38 @@
 
 #include "ble_radio.h"
 #include "nrf_link.h"
+#include "platform_guard.h"
+#include "../../firmware/rc_commands.h"
 #include "tgc.h"
 
 enum { SCAN_MS = 1800 };
+
+struct image_args { const char *path, *md5; rc_diag_status *diag; };
+
+static rc_verification install_image(void *context) {
+    const struct image_args *image = context;
+    int result = rc_nrf_install_firmware(image->path, image->md5);
+    if (result == RC_DIAG_BUSY || result == RC_DIAG_ERROR) {
+        if (image->diag) *image->diag = result;
+        return RC_TRANSFER_FAILED;
+    }
+    return result == 0 ? RC_VERIFY_REBOOT : RC_TRANSFER_FAILED;
+}
+
+static rc_verification fw_transfer_with_diag(const char *path, const char *md5,
+                                             const char *stock_version,
+                                             rc_diag_status *diag_out) {
+    if (diag_out) *diag_out = RC_DIAG_OK;
+    if (!rc_platform_flash_allowed(NULL, 0) ||
+        (stock_version ? (!path || !md5) : (path || md5))) return RC_TRANSFER_FAILED;
+    struct image_args image = {path, md5, diag_out};
+    return rc_fw_record_transfer(stock_version ? stock_version : RC_PROBE_REPLY,
+                                 stock_version != NULL, install_image, &image);
+}
+
+rc_verification rc_fw_transfer(const char *path, const char *md5, const char *stock_version) {
+    return fw_transfer_with_diag(path, md5, stock_version, NULL);
+}
 
 static void *run(void *arg) {
     rc_job *job = arg;
@@ -43,6 +72,7 @@ static void *run(void *arg) {
             tgc_log('W', "rc_bridge", "RC firmware probe blocked: %s", rc_diag_problem(job->diag));
             break;
         }
+        job->verification = rc_fw_verify(st, job->fw_version, job->expected_version);
         job->ok = st == RC_PROBE_CUSTOM;
         job->fw_stock = st == RC_PROBE_STOCK;
         tgc_log('I', "rc_bridge", "RC firmware probe: %s%s%s",
@@ -51,39 +81,29 @@ static void *run(void *arg) {
                 job->fw_version[0] ? job->fw_version : "");
         break;
     }
-    case JOB_FW_INSTALL: {
-        int64_t t0 = tgc_mono_ms();
-        /* NULL/NULL: nrf_link resolves the shipped image + md5 and the rc_flash
-         * helper from /proc/self/exe. Blocks ~15-30 s while the radio reflashes. */
-        int result = rc_nrf_install_firmware(NULL, NULL);
-        if (result == RC_DIAG_BUSY || result == RC_DIAG_ERROR) {
-            job->diag = result;
-            tgc_log('W', "rc_bridge", "RC firmware install blocked: %s", rc_diag_problem(job->diag));
-            break;
-        }
-        job->ok = result == 0;
-        tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "RC firmware install %s after %lld ms",
-                job->ok ? "ok" : "FAILED", (long long)(tgc_mono_ms() - t0));
-        break;
-    }
+    case JOB_FW_INSTALL:
     case JOB_FW_RESTORE: {
         int64_t t0 = tgc_mono_ms();
         char raw_path[TGC_PATH_MAX];
         char md5[33];
-        if (rc_stock_fw_extract(&job->stock_fw, raw_path, sizeof raw_path, md5)) {
-            int result = rc_nrf_install_firmware(raw_path, md5);
+        if (job->kind == JOB_FW_INSTALL) {
+            job->verification = fw_transfer_with_diag(NULL, NULL, NULL, &job->diag);
+        } else if (rc_stock_fw_extract(&job->stock_fw, raw_path, sizeof raw_path, md5)) {
+            job->verification = fw_transfer_with_diag(raw_path, md5, job->stock_fw.version, &job->diag);
             (void)unlink(raw_path);
-            if (result == RC_DIAG_BUSY || result == RC_DIAG_ERROR) {
-                job->diag = result;
-                tgc_log('W', "rc_bridge", "Stock firmware restore blocked: %s", rc_diag_problem(job->diag));
-                break;
-            }
-            job->ok = result == 0;
         } else {
-            job->ok = false;
+            job->verification = RC_TRANSFER_FAILED;
         }
-        tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "Stock firmware restore (%s) %s after %lld ms",
-                job->stock_fw.version, job->ok ? "ok" : "FAILED",
+        if (job->diag != RC_DIAG_OK) {
+            tgc_log('W', "rc_bridge", "%s transfer blocked: %s",
+                    job->kind == JOB_FW_INSTALL ? "RC Bridge" : "Stock",
+                    rc_diag_problem(job->diag));
+            break;
+        }
+        bool pending = job->verification == RC_VERIFY_REBOOT;
+        tgc_log(pending ? 'I' : 'E', "rc_bridge", "%s transfer %s after %lld ms",
+                job->kind == JOB_FW_INSTALL ? "RC Bridge" : "Stock",
+                pending ? "accepted, awaiting reboot" : "failed or unconfirmed",
                 (long long)(tgc_mono_ms() - t0));
         break;
     }
