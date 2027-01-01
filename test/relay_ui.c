@@ -9,6 +9,78 @@
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/time.h>
+#include <sys/wait.h>
+
+static int fake_peer(const char *name) {
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    size_t n = strlen(name);
+    assert(n < sizeof addr.sun_path);
+    memcpy(addr.sun_path + 1, name, n);
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    assert(fd >= 0);
+    assert(bind(fd, (struct sockaddr *)&addr, offsetof(struct sockaddr_un, sun_path) + 1 + n) == 0);
+    return fd;
+}
+
+static int test_diag_conflict(app *a) {
+    int other = fake_peer("/duss/mb/0x1e070");
+    assert(rc_diag_check() == RC_DIAG_OK);
+    assert(rc_diag_verify_owner() == RC_DIAG_ERROR);
+    int owner = fake_peer("/duss/mb/0x1e07");
+    assert(rc_diag_check() == RC_DIAG_BUSY);
+    assert(rc_diag_verify_owner() == RC_DIAG_OK);
+    /* A datagram listener restricted to a single peer still occupies the address. */
+    struct sockaddr_un peer;
+    socklen_t len = sizeof peer;
+    assert(getsockname(other, (struct sockaddr *)&peer, &len) == 0);
+    assert(connect(owner, (struct sockaddr *)&peer, len) == 0);
+    assert(rc_diag_check() == RC_DIAG_BUSY);
+    close(owner);
+    close(other);
+    owner = fake_peer("/duss/mb/0x1e07");
+
+    /* A client that lost the bind race must reject an unrelated owner's fd. */
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        close(owner);
+        _exit(rc_diag_verify_owner() == RC_DIAG_BUSY ? 0 : 1);
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* Run the real rc_flash child in both modes and propagate its exit to the UI. */
+    const rc_job_kind jobs[] = {JOB_FW_PROBE, JOB_FW_CHECK, JOB_FW_INSTALL};
+    for (unsigned i = 0; i < sizeof jobs / sizeof jobs[0]; ++i) {
+        a->fw_state = RC_FW_OK;
+        strcpy(a->fw_version, "stale");
+        assert(rc_job_start(&a->job, jobs[i]));
+        assert(rc_job_wait(&a->job) == jobs[i]);
+        assert(!a->job.ok && a->job.diag == RC_DIAG_BUSY);
+        job_finished(a, jobs[i]);
+        assert(a->fw_state == RC_FW_BUSY && !a->fw_version[0]);
+        assert(strstr(a->notice_title, "0x1E07") && strstr(a->notice, "Look Up"));
+        assert(!a->takeover_on && a->input.fd >= 0);
+    }
+    /* A new conflict must stop the install dialog. Retry is a probe only. */
+    a->fw_state = RC_FW_OK;
+    install_firmware(a);
+    assert(a->fw_state == RC_FW_BUSY && a->job.kind == JOB_NONE);
+    install_firmware(a);
+    assert(rc_job_wait(&a->job) == JOB_FW_PROBE && a->job.diag == RC_DIAG_BUSY);
+    assert(!takeover_on(a) && !a->takeover_on && a->input.fd >= 0);
+    char data;
+    assert(recv(owner, &data, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+    return owner;
+}
+
+static void wait_for_relay_exit(void) {
+    rc_relay_client previous = {.fd = -1};
+    for (int i = 0; i < 100 && rc_relay_attach(&previous); ++i) {
+        rc_relay_release(&previous);
+        usleep(10000);
+    }
+}
 
 int main(void) {
     assert(getenv("TG_ROOT"));
@@ -28,6 +100,9 @@ int main(void) {
     rc_adopt(&a.input, att[0], hci[0], 0, 1, "Test", "00:00:00:00:00:01");
     rc_config_defaults(&a.cfg);
     assert(rc_config_save(&a.cfg));
+    assert(setenv("RC_TEST_DEVICE_PROP", "e3t_zv902", 1) == 0);
+    int owner = test_diag_conflict(&a);
+    /* Holding a BLE controller does not need the radio address. */
     assert(rc_relay_start(&a.relay, &a.input, RC_MODE_HOLD));
     uint8_t report[20] = {0x1b, 1, 0, 1};
     assert(write(att[1], report, sizeof report) == sizeof report);
@@ -50,11 +125,20 @@ int main(void) {
     close(quiet[1]);
     assert(relay_refresh(&a) && !a.relay_unknown && !a.takeover_on && a.input.fd >= 0);
     /* Let the holding process release its listener after the descriptor transfer. */
-    rc_relay_client previous = {.fd = -1};
-    for (int i = 0; i < 100 && rc_relay_attach(&previous); ++i) {
-        rc_relay_release(&previous);
+    wait_for_relay_exit();
+    /* A collision during the UI-to-relay handoff returns the controller. */
+    a.fw_state = RC_FW_OK;
+    assert(rc_relay_start(&a.relay, &a.input, RC_MODE_SEND));
+    for (int i = 0; i < 100 && a.fw_state != RC_FW_BUSY; ++i) {
+        (void)relay_refresh(&a);
         usleep(10000);
     }
+    assert(a.fw_state == RC_FW_BUSY && !a.takeover_on && a.input.fd >= 0);
+    wait_for_relay_exit();
+    close(owner);
+    assert(rc_diag_check() == RC_DIAG_OK);
+    puts("DUSS conflict, blocked probe/install, relay handback and release OK");
+
     assert(rc_relay_start(&a.relay, &a.input, RC_MODE_SEND));
     assert(relay_refresh(&a) && a.takeover_on && a.relay_status.sending);
     struct ucred peer;

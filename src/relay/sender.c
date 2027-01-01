@@ -62,6 +62,13 @@ static void *send_loop(void *arg) {
         if (!link.ready) {
             if (!rc_nrf_link_open(&link)) {
                 pthread_mutex_lock(&s->mutex);
+                if (link.diag != RC_DIAG_OK) {
+                    /* A mod claimed the host after the UI probe. Never start
+                     * sending later just because that mod went away. */
+                    s->state = link.diag == RC_DIAG_BUSY ? RC_TX_DIAG_BUSY : RC_TX_DIAG_ERROR;
+                    pthread_mutex_unlock(&s->mutex);
+                    break;
+                }
                 s->state = RC_TX_WAITING;
                 if (!s->stop) wait_ms(s, RETRY_MS);
                 pthread_mutex_unlock(&s->mutex);

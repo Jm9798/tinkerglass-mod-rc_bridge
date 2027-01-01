@@ -11,18 +11,23 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "duss_diag.h"
 
 typedef struct {
     void *client;      /* duss event client (opaque) */
     uint16_t seq;
     bool ready;
+    rc_diag_status diag;   /* A blocked link requires a new takeover request. */
     char version[24];  /* Populated by rc_nrf_link_probe(), e.g. "RCBR/2.4". */
 } rc_nrf_link;
 
 /* Bring up the DUML client to gfsk. */
 bool rc_nrf_link_open(rc_nrf_link *link);
 bool rc_nrf_link_probe(rc_nrf_link *link);
-typedef enum { RC_PROBE_NONE = 0, RC_PROBE_CUSTOM, RC_PROBE_STOCK } rc_nrf_probe_status;
+typedef enum {
+    RC_PROBE_NONE = 0, RC_PROBE_CUSTOM, RC_PROBE_STOCK,
+    RC_PROBE_BUSY = RC_DIAG_BUSY, RC_PROBE_DIAG_ERROR = RC_DIAG_ERROR
+} rc_nrf_probe_status;
 /* Probe nRF firmware in a short-lived child process (rc_flash --probe) so the UI
  * process never claims the singleton DUSS host 0x1e07 needed by rc_relay.
  * If ver_out != NULL and RC_PROBE_CUSTOM is returned, writes version (e.g. "RCBR/2.4"). */
@@ -35,8 +40,8 @@ bool rc_nrf_link_keepalive(rc_nrf_link *link);
 bool rc_nrf_link_signal(rc_nrf_link *link, uint8_t rssi_abs, uint8_t quality);
 void rc_nrf_link_close(rc_nrf_link *link);
 
-/* One-shot: flash the nRF firmware image (blocks ~50 s). 0 on success.
- * TODO(hw): wire to the vendored flasher once verified on the new unit. */
+/* One-shot flash. 0 on success, RC_DIAG_BUSY/ERROR if blocked before DFU,
+ * or -1 on other failures. */
 int rc_nrf_install_firmware(const char *image_path, const char *md5hex);
 
 #endif
