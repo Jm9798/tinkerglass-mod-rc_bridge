@@ -64,3 +64,37 @@ for t in firmware flasher; do
     "$cc" "${flags[@]}" "test/$t.c" "${libs[@]}" -o "$work/$t"
 done
 for t in firmware flasher codec nrf_link sender stock_fw relay_ui; do "$work/$t"; done
+
+for model in zv902 zv300; do
+    usb=("${flags[@]}" -Wl,--wrap=rc_adopt_usb,--wrap=rc_usb_connect -Isrc/ui)
+    if [ "$model" = zv300 ]; then usb+=(-DRC_N3_CUSTOM); fi
+    mkdir "$temp/$model"
+    "$cc" "${usb[@]}" src/relay/*.c test/usb_relay_mock.c src/shared/*.c "$common" "${libs[@]}" \
+        -Wl,--wrap=rc_nrf_link_open,--wrap=rc_nrf_link_probe,--wrap=rc_nrf_link_signal,--wrap=rc_nrf_link_send,--wrap=rc_nrf_link_keepalive \
+        -o "$temp/$model/rc_relay"
+    "$cc" "${usb[@]}" -rdynamic test/usb_idle.c test/usb_relay_mock.c src/power/usb_idle.c \
+        src/ui/{relay_client,jobs,fw_verify,views}.c src/shared/*.c "$tg/device/lib/ui/"{ui,draw}.c \
+        "$common" "${libs[@]}" -lm -o "$temp/$model/usb_idle"
+    TG_ROOT="$temp/$model/root" RC_TEST_DEVICE_PROP="e3t_$model" "$temp/$model/usb_idle"
+done
+
+for t in firmware nrf_link sender; do
+    "$cc" "${flags[@]}" -DRC_N3_CUSTOM "test/$t.c" "${libs[@]}" -o "$work/n3_$t"
+    RC_TEST_DEVICE_PROP=e3t_zv300 "$work/n3_$t"
+done
+if [ "${RC_N3_DIR:-}" ] && [ -x "${ANDROID_NDK_HOME:-/opt/android-ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+    bash n3/firmware.sh "$temp/custom"
+    "$cc" "${flags[@]}" -DRC_N3_CUSTOM -Isrc/ui -I"$temp/custom" test/n3_custom.c \
+        src/ui/{jobs,fw_verify}.c src/shared/*.c "$common" "${libs[@]}" -o "$temp/custom/rc_flash"
+    mkdir -p "$temp/custom-root/blackbox/upgrade/part_b"
+    cp "$RC_N3_DIR"/zv300_1403_*.fw.sig "$temp/custom-root/blackbox/upgrade/part_b/"
+    raw=("$RC_N3_DIR"/update-payload/zv300_1403_*.bin)
+    TG_ROOT="$temp/custom-root" N3_RAW="${raw[0]}" "$temp/custom/rc_flash"
+    "$cc" "${flags[@]}" -DRC_N3_CUSTOM test/n3_ui.c src/ui/{relay_client,jobs,fw_verify,views}.c \
+        src/shared/*.c "$tg/device/lib/ui/"{ui,draw}.c "$common" "${libs[@]}" -lm -o "$temp/custom/n3_ui"
+    mkdir -p "$temp/ui-root/blackbox/upgrade/part_b"
+    cp "$RC_N3_DIR"/zv300_1403_*.fw.sig "$temp/ui-root/blackbox/upgrade/part_b/"
+    TG_ROOT="$temp/ui-root" TG_UI_FONTS="$tg/device/lib/ui/font" N3_RAW="${raw[0]}" "$temp/custom/n3_ui"
+else
+    echo "Skipping N3 custom transfer test (requires RC_N3_DIR and Android NDK)"
+fi

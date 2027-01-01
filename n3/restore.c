@@ -8,8 +8,6 @@
 #include "instance.h"
 #include "tg_ui.h"
 
-#define N3_TARGET "48.00.07.47"
-
 static bool query_radio(char version[24], char detail[128]) {
     bool replied = n3_version(version, detail);
     tgc_log(replied ? 'I' : 'E', "rc_bridge", "N3 get_version. %s", detail);

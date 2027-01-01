@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "views.h"
 #include "s2_codec.h"
+#include "../../firmware/rc_commands.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -196,7 +197,11 @@ static void draw_switch(tg_ui *ui, const rc_view_state *st, rc_switch which, int
     }
     if (which == RC_SWITCH_FIRMWARE && !st->takeover_on && st->fw_state != RC_FW_REBOOT)
         text_right(ui, TG_FONT_SMALL, x + w - 16, SW_Y + 6,
+#ifdef RC_N3_CUSTOM
+                   st->fw_state == RC_FW_OK ? "Stock" : st->fw_state == RC_FW_STOCK ? "Set" : "Check",
+#else
                    rc_fw_needs_recheck(st->fw_state) ? "Retry" : st->fw_state == RC_FW_OK ? "Upd" : "Set",
+#endif
                    focused ? accent : dim_text);
     int max_w = w - 32;
     size_t vlen = strlen(value);
@@ -262,8 +267,13 @@ static void draw_status(tg_ui *ui, const rc_view_state *st, int x, int y, int w)
         snprintf(text, sizeof text, "Controller lost %d s ago", st->lost_s);
         y = text_wrap(ui, TG_FONT_BODY, x, y, w, text, danger);
         (void)text_wrap(ui, TG_FONT_SMALL, x, y + 4, w,
+#ifdef RC_N3_CUSTOM
+                        "Stick output stopped. Output resumes on fresh input after reconnection. "
+                        "Aircraft response is unverified.", warn);
+#else
                         "Nothing is sent, so the flight controller is in failsafe. Reconnecting "
                         "automatically; sending resumes when the controller is back.", warn);
+#endif
         return;
     }
     if (st->connected) {
@@ -599,11 +609,11 @@ void rc_view_fw_menu(tg_ui *ui, const rc_view_state *st, const rc_stock_fw_info 
              stock->version[0] ? stock->version : "stock");
     const char *details[2] = {
         detail0,
-        "Flash custom RCBR/2.5 firmware for BLE / USB HID controllers (~15-30s)",
+        "Flash custom " RC_PROBE_REPLY " firmware for BLE / USB HID controllers (~15-30s)",
     };
     const char *tags[2] = {
         stock->from_cache ? "Cache" : "System",
-        have ? "RCBR/2.5" : "Install",
+        have ? RC_PROBE_REPLY : "Install",
     };
 
     for (int i = 0; i < 2; ++i) {
@@ -639,13 +649,23 @@ void rc_view_help(tg_ui *ui, int page) {
             .count = 4,
             .items = {
                 {"1. Install RC firmware & cold-reboot goggles (one-time)",
-                 "Select Firmware. Keep power on during transfer. Power-cycle goggles and reopen RC Bridge to verify RCBR/2.5."},
+                 "Select Firmware. Keep power on during transfer. Power-cycle goggles and reopen RC Bridge to verify " RC_PROBE_REPLY "."},
+#ifdef RC_N3_CUSTOM
+                {"2. Connect your radio over USB",
+                 "Select USB mode and connect your radio with a USB data cable. Choose Joystick on the radio."},
+#else
                 {"2. Connect your radio (BLE or USB)",
                  "Pick Mode (BLE or USB), then open Controller to scan/connect your EdgeTX / ELRS radio."},
+#endif
                 {"3. Verify sticks & map channels (remove props first!)",
                  "Move sticks and switches to check the Mode 2 pads and CH1-13 bars. Press Down to learn inputs or flip directions."},
+#ifdef RC_N3_CUSTOM
+                {"4. Experimental N3 bench test only",
+                 "Keep the aircraft off. Confirm the firmware and controller inputs. Link loss behavior is untested."},
+#else
                 {"4. Enable RC takeover & fly",
                  "Switch RC takeover to ON, then press Back to return to live view - rc_relay keeps running in the background."},
+#endif
             },
         },
         {
@@ -653,9 +673,15 @@ void rc_view_help(tg_ui *ui, int page) {
             .title = "Connecting Your Radio (BLE & USB OTG)",
             .count = 4,
             .items = {
+#ifdef RC_N3_CUSTOM
+                {"Bluetooth LE unavailable on the tested N3",
+                 "The N3 lacks the G3 Bluetooth drivers. Use a USB joystick for bench testing."},
+                {"USB OTG (wired)",
+#else
                 {"Bluetooth LE (wireless, ~20 ms latency)",
                  "On EdgeTX / OpenTX open SYS -> ExpressLRS -> BLE Joystick and turn it ON. Set Mode = BLE, Bluetooth = ON, then Controller -> Scan."},
                 {"USB OTG (wired, ~14.5 ms - matches stock RC3)",
+#endif
                  "Set Mode = USB (Bluetooth turns off automatically) and plug your radio into the goggles' USB-C port with a data cable."},
                 {"USB not detected? Fix goggles USB / OTG setting first!",
                  "Power off, hold BACK while powering on to boot stock UI (skip TinkerGlass), open goggles USB settings and turn OTG OFF, then reboot."},
@@ -675,7 +701,11 @@ void rc_view_help(tg_ui *ui, int page) {
                 {"O4 / Betaflight channels & head tracking",
                  "CH1-4 are AETR sticks and CH5-13 map to SBUS AUX1-9 (arm, modes, beeper). Goggles head tracking uses CH14-16 with no conflict."},
                 {"Bench safety & failsafe",
+#ifdef RC_N3_CUSTOM
+                 "N3 link loss behavior is untested. Do not rely on flight controller failsafe or automatic RTH."},
+#else
                  "Always remove propellers before testing arming or switches. Disconnecting the radio stops output at once to trigger FC failsafe / RTH."},
+#endif
             },
         },
         {
@@ -698,6 +728,16 @@ void rc_view_help(tg_ui *ui, int page) {
             .title = "Restoring Stock Remotes & Troubleshooting",
             .count = 4,
             .items = {
+#ifdef RC_N3_CUSTOM
+                {"N3 stock backup",
+                 "Firmware checks your backup of DJI radio 48.00.07.47. Custom firmware disables stock remotes."},
+                {"Attempt a stock restore",
+                 "Turn takeover off and choose Firmware. Confirm the backup check and Restore. Keep the aircraft off."},
+                {"After transfer",
+                 "Power-cycle the goggles and reopen RC Bridge to verify the running version. Check the log if verification fails."},
+                {"Experimental N3 build",
+                 "A tester restored stock firmware on one N3. A silent radio may need hardware repair."},
+#else
                 {"In-app stock restore (no PC, keeps TinkerGlass)",
                  "Turn takeover OFF. Choose Firmware -> Restore stock DJI radio firmware. Power-cycle and reopen RC Bridge to verify."},
                 {"Fallback restore via DJI Assistant 2 (PC)",
@@ -706,6 +746,7 @@ void rc_view_help(tg_ui *ui, int page) {
                  "Cold power-cycle goggles after any radio flash. For Betaflight, verify RC takeover = ON, badge says Sending O4/O3, and SBUS UART is set."},
                 {"Hardware safety lock (Goggles 3 zv902 only)",
                  "To prevent bricking untested models, custom radio flashing and in-app stock restore are strictly locked to verified Goggles 3 (zv902)."},
+#endif
             },
         },
     };

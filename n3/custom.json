@@ -1,0 +1,114 @@
+{
+  "schema": 3,
+  "id": "rc_bridge",
+  "name": "RC Bridge N3 Lab",
+  "version": "0.4.1-n3.2",
+  "sdk": "^1.1.0",
+  "platforms": {
+    "zv300": "1.0.900"
+  },
+  "summary": "Experimental N3 radio firmware and USB controller bridge for bench testing.",
+  "description": "For Goggles N3 01.00.0900 build 29024 with stock radio 48.00.07.47. Backs up the stock package before offering RCBR/2.5-N3. Custom firmware disables DJI remotes. One tester restored stock firmware and confirmed Motion Controller operation. A failed transfer can leave the radio unusable.",
+  "authors": [
+    {
+      "name": "Jm9798",
+      "github": "https://github.com/Jm9798"
+    },
+    {
+      "name": "j4sper-FPV",
+      "github": "https://github.com/j4sper-FPV"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge",
+    "issues": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge/issues"
+  },
+  "maturity": "alpha",
+  "default": false,
+  "requires": {
+    "core.menu": "^1.0.0",
+    "core.display": "^1.0.0"
+  },
+  "capabilities": [
+    "keeps the goggles awake while the USB menu or USB relay is active",
+    "checks N3 radio firmware and backs up the stock DJI package on request",
+    "flashes experimental RCBR/2.5-N3 firmware or attempts a stock restore after confirmation",
+    "checks the running radio version after reboot",
+    "reads USB HID controllers and runs the relay when takeover is enabled. Built-in Bluetooth was unavailable on the tested N3"
+  ],
+  "build": {
+    "preload": { "src": ["src/power/usb_idle.c"] },
+    "bins": {
+      "rc_bridge": {
+        "src": [
+          "src/ui/*.c",
+          "src/shared/ble_radio.c",
+          "src/shared/channels.c",
+          "src/shared/config.c",
+          "src/shared/input.c",
+          "src/shared/usb_input.c",
+          "src/shared/nrf_link.c",
+          "src/shared/s2_codec.c",
+          "src/shared/stock_fw.c"
+        ],
+        "include": [
+          "src/shared",
+          "src/relay"
+        ],
+        "use": [
+          "ui"
+        ],
+        "cflags": [
+          "-DRC_N3_CUSTOM"
+        ]
+      },
+      "rc_relay": {
+        "src": [
+          "src/relay/*.c",
+          "src/shared/*.c"
+        ],
+        "include": [
+          "src/shared"
+        ],
+        "use": [
+          "ui"
+        ],
+        "cflags": [
+          "-DRC_N3_CUSTOM"
+        ]
+      },
+      "rc_flash": {
+        "src": [
+          "n3/custom_flash.c",
+          "src/shared/stock_fw.c",
+          "src/ui/fw_verify.c"
+        ],
+        "include": [
+          "src/shared",
+          "src/ui"
+        ],
+        "use": [
+          "ui"
+        ],
+        "cflags": [
+          "-DRC_N3_CUSTOM"
+        ]
+      }
+    }
+  },
+  "assets": [
+    "assets/icon.rgba"
+  ],
+  "menu": [
+    {
+      "label": "RC Bridge N3 Lab",
+      "subtitle": "Experimental bench test",
+      "icon": "assets/icon.rgba",
+      "run": "rc_bridge",
+      "priority": 710,
+      "kind": "app",
+      "page_label": "Open"
+    }
+  ]
+}

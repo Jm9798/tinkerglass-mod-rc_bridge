@@ -15,8 +15,10 @@ typedef enum {
     RC_TRANSFER_FAILED,
 } rc_verification;
 
+#ifndef RC_N3_CUSTOM
 /* NULL arguments select the bundled RC Bridge image. */
 rc_verification rc_fw_transfer(const char *path, const char *md5, const char *stock_version);
+#endif
 /* Record an attempt before dispatch and its acceptance after the final ACK.
  * Each caller is responsible for platform and image checks. */
 rc_verification rc_fw_record_transfer(const char *target, bool stock,

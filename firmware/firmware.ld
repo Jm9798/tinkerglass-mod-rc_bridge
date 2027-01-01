@@ -9,7 +9,7 @@ ENTRY(Reset_Handler)
 MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x1000,      LENGTH = 0x22000  /* stop before the settings page at 0x23000 */
-    RAM   (rwx) : ORIGIN = 0x20000000,  LENGTH = 0x6000   /* 24K window, SP=0x20005678 */
+    RAM   (rwx) : ORIGIN = 0x20000000,  LENGTH = 0x6000   /* 24K window, N3 SP at the end */
 }
 
 SECTIONS
@@ -48,6 +48,7 @@ SECTIONS
         __bss_end__ = .;
     } > RAM
 
+    /* Check against the lower of the two board stack pointers. */
     ASSERT(__bss_end__ + 0x400 <= 0x20005678, "insufficient stack headroom")
 
     /DISCARD/ :

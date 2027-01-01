@@ -73,7 +73,11 @@ static int mock_send(void *client, duss_msg_t *request, uint32_t timeout,
         duss_msg_t *reply = response_buf;
         reply->len = response == TRUNCATED ? (sizeof RC_PROBE_PREFIX - 1) : (sizeof RC_PROBE_REPLY - 1);
         memcpy(reply->data, RC_PROBE_REPLY, reply->len);
+#ifdef RC_N3_CUSTOM
+        if (response == WRONG_VERSION) ++reply->data[reply->len - 1];
+#else
         if (response == WRONG_VERSION) ++reply->data[0];
+#endif
         *size = reply->len;
         return 0;
     }
@@ -87,12 +91,20 @@ int main(void) {
     rc_nrf_link link = {.ready = true};
     api.send = mock_send;
     for (unsigned i = 0; i < sizeof frame; ++i) frame[i] = (uint8_t)(i + 1);
+#ifdef RC_N3_CUSTOM
+    assert(!rc_nrf_link_send(&link, frame));
+    assert(rc_nrf_link_probe(&link));
+#endif
     assert(rc_nrf_link_send(&link, frame));
     assert(rc_nrf_link_keepalive(&link));
     assert(!send_cmd(&link, RC_CID_STICK, frame, sizeof frame + 1));
     assert(rc_nrf_link_probe(&link) && strcmp(link.version, RC_PROBE_REPLY) == 0);
-    for (response = TIMEOUT; response <= WRONG_VERSION; ++response)
+    for (response = TIMEOUT; response <= WRONG_VERSION; ++response) {
         assert(!rc_nrf_link_probe(&link));
+#ifdef RC_N3_CUSTOM
+        assert(!rc_nrf_link_send(&link, frame));
+#endif
+    }
     test_client_failure();
     /* Reopening a cached client must not mistake our own socket for a conflict. */
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);

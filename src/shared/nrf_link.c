@@ -13,6 +13,9 @@
 #include <unistd.h>
 
 #include "tgc.h"
+#ifdef RC_N3_CUSTOM
+#include "../../n3/target.h"
+#endif
 
 #define NRF_SEQ_ATTR 0x1000u
 #define SKETCH_SZ 0xd0
@@ -58,6 +61,9 @@ static bool load_api(void) {
 
 bool rc_nrf_link_open(rc_nrf_link *link) {
     memset(link, 0, sizeof *link);
+#ifdef RC_N3_CUSTOM
+    if (!n3_device()) return false;
+#endif
     if (g_duss_client) {
         link->client = g_duss_client;
         link->ready = true;
@@ -113,6 +119,10 @@ bool rc_nrf_link_open(rc_nrf_link *link) {
 static bool send_cmd(rc_nrf_link *link, uint8_t cmd_id, const uint8_t *payload, uint32_t plen) {
     enum { MAX_PAYLOAD = 13 };
     if (!link->ready || plen > MAX_PAYLOAD || (plen && !payload)) return false;
+#ifdef RC_N3_CUSTOM
+    if (cmd_id == RC_CID_PROBE) link->version[0] = 0;
+    else if (strcmp(link->version, RC_PROBE_REPLY)) return false;
+#endif
     uint8_t buf[offsetof(duss_msg_t, data) + MAX_PAYLOAD], resp[64] = {0};
     uint32_t rl = sizeof resp;
     duss_msg_t *m = (duss_msg_t*)buf; memset(buf, 0, sizeof buf);
@@ -127,6 +137,10 @@ static bool send_cmd(rc_nrf_link *link, uint8_t cmd_id, const uint8_t *payload, 
     if (api.send(link->client, m, probe ? 1000000 : 100000, resp, &rl) != 0) return false;
     if (!probe) return true;
     const duss_msg_t *reply = (const duss_msg_t *)resp;
+#ifdef RC_N3_CUSTOM
+    if (rl != sizeof RC_PROBE_REPLY - 1 || reply->len != rl ||
+        memcmp(reply->data, RC_PROBE_REPLY, rl)) return false;
+#endif
     size_t pfx = sizeof RC_PROBE_PREFIX - 1;
     if (reply->len >= pfx + 1 && reply->len < sizeof link->version &&
         memcmp(reply->data, RC_PROBE_PREFIX, pfx) == 0) {
@@ -218,6 +232,10 @@ static rc_nrf_probe_status probe_isolated_once(char *ver_out, size_t ver_sz) {
     if (code == RC_DIAG_ERROR) return RC_PROBE_DIAG_ERROR;
     if ((found == RC_PROBE_CUSTOM && code != 0) ||
         (found == RC_PROBE_STOCK && code != 2)) return RC_PROBE_NONE;
+#ifdef RC_N3_CUSTOM
+    if ((found == RC_PROBE_CUSTOM && strcmp(found_ver, RC_PROBE_REPLY)) ||
+        (found == RC_PROBE_STOCK && strcmp(found_ver, N3_TARGET))) return RC_PROBE_NONE;
+#endif
     if (ver_out && ver_sz && found != RC_PROBE_NONE)
         snprintf(ver_out, ver_sz, "%s", found_ver);
     return found;
@@ -232,7 +250,12 @@ rc_nrf_probe_status rc_nrf_probe_isolated(char *ver_out, size_t ver_sz) {
     return st;
 }
 
+#ifdef RC_N3_CUSTOM
+int rc_n3_transfer(bool restore) {
+    if (!n3_device()) return -1;
+#else
 int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
+#endif
     /* Runs in the rc_bridge UI process, installed at <files>/bin/rc_bridge.
      * The flasher is the sibling bin <files>/bin/rc_flash and our shipped image
      * is <files>/assets/nrf_fw.bin(.md5); resolve both from /proc/self/exe so no
@@ -248,6 +271,9 @@ int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
     char flash[288];
     if ((size_t)snprintf(flash, sizeof flash, "%s/rc_flash", self) >= sizeof flash) return -1;
 
+#ifdef RC_N3_CUSTOM
+    char *const argv[] = { flash, restore ? "--restore" : "--install", NULL };
+#else
     char imgbuf[320], md5buf[48];
     if (!image_path) {
         char *bin = strrchr(self, '/');
@@ -274,6 +300,8 @@ int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
     if (access(image_path, R_OK) != 0) { tgc_log('E', "rc_bridge", "nrf_link: %s missing", image_path); return -1; }
 
     tgc_log('I', "rc_bridge", "nrf_link: flashing %s (md5 %.8s)", image_path, md5hex);
+    char *const argv[] = { flash, (char *)image_path, (char *)md5hex, NULL };
+#endif
     int logs[2];
     if (pipe(logs) < 0) return -1;
     pid_t pid = fork();
@@ -282,7 +310,6 @@ int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
         close(logs[0]);
         if (dup2(logs[1], STDOUT_FILENO) < 0 || dup2(logs[1], STDERR_FILENO) < 0) _exit(127);
         if (logs[1] > STDERR_FILENO) close(logs[1]);
-        char *const argv[] = { flash, (char *)image_path, (char *)md5hex, NULL };
         execv(flash, argv);
         _exit(127);
     }
@@ -302,6 +329,9 @@ int rc_nrf_install_firmware(const char *image_path, const char *md5hex) {
     if (waited != pid) return -1;
     int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     if (code == RC_DIAG_BUSY || code == RC_DIAG_ERROR) return code;
+#ifdef RC_N3_CUSTOM
+    if (code == 2) return 2;
+#endif
     int ok = code == 0;
     tgc_log(ok ? 'I' : 'E', "rc_bridge", "nrf_link: transfer %s (exit %d)",
             ok ? "accepted, verification pending" : "FAILED", code);

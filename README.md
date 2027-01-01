@@ -6,7 +6,7 @@
 > - **Risk of bricking the radio chip (stock remotes unusable):** This mod flashes custom firmware (`RCBR/2.5`) onto the goggles' on-board **Nordic nRF52810** 2.4 GHz RC co-processor. A firmware bug, power loss, mismatched hardware, or an incompatible goggles firmware version can **brick the radio chip or lock it out of DFU mode**, leaving **stock DJI remotes (DJI FPV Remote Controller 3, RC Motion 3, etc.) permanently unusable** unless the chip is physically recovered via SWD or repaired by DJI.
 > - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, restore stock radio firmware directly in the RC Bridge UI (one-click, no PC needed, from the goggles' own on-device backup) or via **DJI Assistant 2** as a fallback (see [Restoring Stock Firmware](#restoring-stock-firmware-re-enabling-stock-dji-remotes) below; both paths are verified on Goggles 3).
 > - **DJI Goggles 3 (`zv902`)** — The standard build targets firmware `01.00.1600`. The UI and `rc_flash` enforce the G3 hardware checks and refuse to flash Goggles N3.
-> - **DJI Goggles N3 (`zv300`)** — A separate [N3 stock test build](n3/README.md) completed a same-version stock restore on one N3. Custom firmware remains disabled on N3.
+> - **DJI Goggles N3 (`zv300`)** — On one N3, a tester confirmed USB control of a Neo 1 with the [experimental N3 custom build](n3/CUSTOM.md), then restored stock firmware and confirmed the DJI Motion Controller worked again. The standard G3 build still rejects N3.
 > - **Tested aircraft:** Verified on **DJI O4 Air Unit (standard / Lite)**, **DJI O4 Air Unit Pro**, **DJI Avata 2**, and community-reported working on **DJI Neo**. Other air units (e.g. O3 Air Unit) should work in theory.
 > - **Flight safety:** Always **remove propellers** before testing arming, channel mapping, failsafe, or cable hot-replug on the bench.
 > - **Disclaimer:** Provided for educational and interoperability research purposes **"AS IS"** under **AGPL-3.0-or-later**, with no warranty of any kind. You assume all responsibility for hardware damage, flight safety, and compliance with local regulations.
@@ -34,6 +34,14 @@ Inside DJI Goggles 3, a dedicated **Nordic nRF52810** co-processor handles the 2
 - **Low-Latency Event-Driven Relay**: Background `rc_relay` runs at real-time `SCHED_FIFO` priority, wakes immediately on incoming reports, keeps USB frames fresh when sticks are motionless, stops sending immediately on disconnect to trigger flight-controller failsafe/RTH, and reconnects automatically in the background.
 - **In-UI Firmware Installer & One-Click Stock Restore**: Bundles the custom `RCBR/2.5` nRF firmware image (`assets/nrf_fw.bin`) with exact version probing (`RCBR/2.5`, stock version e.g. `48.00.00.84`, or `DFU / None`), DUSS `0x1E07` conflict protection, negotiated transfer block sizes, post-reboot `boot_id` version verification, runtime `zv902` hardware lock, and **in-app one-click stock firmware restore** using the goggles' own verified on-device backup (no PC needed, no DJI binaries bundled).
 - **Built-In 5-Page User Guide (`? Help`)**: Accessible from the top-right `? Help` pill (press **Up** from the switch row or **Right** past `Channels`), covering quick start, BLE/USB OTG setup & troubleshooting, O4/SBUS mapping, Avata 2/RC3 button behavior, and stock restore.
+
+## USB idle prevention
+
+The G3 and N3 custom builds request that DJI's idle manager keep the goggles awake while the RC Bridge menu is in USB mode, even when waiting for a controller. With **RC takeover** on, the relay keeps its own request active after the menu closes and during USB reconnection. To restore normal idle behavior, turn takeover off and exit the menu or select BLE. This feature leaves the goggles' saved power settings unchanged.
+
+If RC Bridge cannot confirm the request, USB takeover stays off. After updating the mod, restart the goggles to load the new component. If the correct custom radio firmware is already verified, skip flashing.
+
+**Bench check** — With the aircraft off, leave the goggles stationary for at least two minutes with a USB controller connected and the menu open. Repeat with takeover on and the menu closed. Check for `USB idle prevention active`, uninterrupted joystick input and no suspend or USB reconnects. Turn takeover off, exit the menu and check for `USB idle prevention released`. This change has passed simulated tests and still needs verification on both models.
 
 ## When Firmware shows `0x1E07 busy`
 
@@ -65,7 +73,7 @@ The N3 backup code recognizes the `zv300` module `1403` update from goggles firm
 
 In the standard build, `rc_bridge --backup-stock` searches `/blackbox/upgrade/backup`, `part_a` and `part_b` in order. **It writes to device storage when run on goggles.** On N3 it caches the complete package at `/data/tinkerglass/data/rc_bridge/stock_1403_zv300.fw.sig` and reads it back before reporting success. If the upgrade files are unavailable, it validates the cached copy. Opening the standard UI on N3 performs the same backup check and exits before radio probing, controller setup or RC takeover.
 
-The backup contains the radio application update. It excludes the bootloader, radio settings and pairing data. N3 recovery from custom firmware remains untested. The restore instructions below apply to Goggles 3 only.
+The backup contains the radio application update. It excludes the bootloader, radio settings and pairing data. See the [N3 custom-to-stock test and recovery limits](n3/CUSTOM.md#custom-to-stock-test). The restore instructions below apply to Goggles 3 only.
 
 ## Restoring Stock Firmware (Re-enabling Stock DJI Remotes)
 

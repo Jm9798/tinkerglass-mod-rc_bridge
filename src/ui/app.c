@@ -14,9 +14,9 @@
  *   channels.c     which input feeds which SBUS channel, shared by display and encoder
  *
  * One page with a cursor: the switch row on top, then CH1-13. OK on a channel learns it
- * from the next control moved on the radio. Nothing starts at boot; a new UI starts with
+ * from the next control moved on the radio. The relay starts on demand. A new UI starts with
  * Bluetooth OFF unless a relay is running. While takeover is ON the controller and the
- * channels are locked.
+ * channels are locked. The USB idle monitor in dji_glasses waits for requests.
  */
 #include "instance.h"
 #include <errno.h>
@@ -34,11 +34,16 @@
 #include "platform_guard.h"
 #include "relay_client.h"
 #include "sender.h"
+#include "usb_awake.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "tg_ui.h"
 #include "tgc.h"
 #include "views.h"
+#ifdef RC_N3_CUSTOM
+#include "../../n3/target.h"
+#include "../../firmware/rc_commands.h"
+#endif
 
 static const char APP[] = "rc_bridge";
 enum { ACTIVE_WAIT_MS = 10, IDLE_WAIT_MS = 40, FRAME_MS = 33, 
@@ -47,6 +52,7 @@ enum { ACTIVE_WAIT_MS = 10, IDLE_WAIT_MS = 40, FRAME_MS = 33,
 typedef struct {
     tg_ui *ui;
     int instance_fd;                /* Keeps a second UI from starting. */
+    int awake_fd;                   /* USB menu request, separate from the relay. */
     bool demo;
 
     rc_config cfg;
@@ -132,6 +138,17 @@ static void sync_profile(app *a, rc_transport transport, const char *mac, const 
     if (rc_config_select_profile(&a->cfg, transport, mac, name)) a->redraw = true;
 }
 
+static void usb_idle_sync(app *a) {
+    bool need = !a->demo && a->cfg.input_mode == RC_TRANSPORT_USB;
+    if (a->awake_fd >= 0) {
+        struct pollfd p = {.fd = a->awake_fd};
+        if (need && poll(&p, 1, 0) <= 0) return;
+        close(a->awake_fd);
+        a->awake_fd = -1;
+    }
+    if (need) a->awake_fd = rc_awake_open();
+}
+
 static bool usb_connect(app *a) {
     if (!rc_usb_connect(&a->input, NULL)) return false;
     sync_profile(a, RC_TRANSPORT_USB, a->input.mac, a->input.name);
@@ -171,6 +188,16 @@ static bool relay_refresh(app *a) {
     a->relay_unknown = false;
     a->takeover_on = true;
     if (!st->sending) return takeover_off(a);
+#ifdef RC_N3_CUSTOM
+    if (st->tx_state == RC_TX_PROBE_FAILED) {
+        if (takeover_off(a)) {
+            a->fw_state = RC_FW_UNKNOWN;
+            a->fw_version[0] = 0;
+            notify(a, "RC takeover OFF", "Relay could not verify " RC_PROBE_REPLY ". Check Firmware.");
+        }
+        return false;
+    }
+#endif
     if (st->tx_state == RC_TX_DIAG_BUSY || st->tx_state == RC_TX_DIAG_ERROR) {
         if (takeover_off(a))
             diag_blocked(a, st->tx_state == RC_TX_DIAG_BUSY ? RC_DIAG_BUSY : RC_DIAG_ERROR);
@@ -221,6 +248,14 @@ static bool takeover_on(app *a) {
         return false;
     }
     if (diag_blocked(a, rc_diag_check()) || !save_settings(a)) return false;
+    if (a->input.transport == RC_TRANSPORT_USB) {
+        usb_idle_sync(a);
+        if (!rc_awake_ready(a->awake_fd, 1000)) {
+            tgc_log('E', APP, "USB takeover blocked: idle prevention not confirmed");
+            notify(a, "USB takeover blocked", "Cannot keep the goggles awake. Check the RC Bridge log.");
+            return false;
+        }
+    }
     if (a->plan.status != RC_PLAN_OK ||
         !rc_relay_start(&a->relay, &a->input, RC_MODE_SEND)) {
         notify(a, "RC takeover", "The relay did not start. RC takeover stays OFF.");
@@ -376,8 +411,10 @@ static void job_finished(app *a, rc_job_kind kind) {
         break;
     case JOB_FW_PROBE:
         firmware_result(a);
+#ifndef RC_N3_CUSTOM
         /* Discover and cache the goggles' own stock 1403 package while available. */
         a->has_stock_fw = rc_stock_fw_find(&a->stock_fw, true);
+#endif
         break;
     case JOB_FW_CHECK:
         firmware_result(a);
@@ -506,6 +543,13 @@ static void reset_channels(app *a) {
 static void confirm_install_rcbr(app *a) {
     if (diag_blocked(a, rc_diag_check())) return;
     draw(a);                         /* The dialog opens over the current page. */
+#ifdef RC_N3_CUSTOM
+    if (tg_ui_present(a->ui) != 0 || a->fw_state != RC_FW_STOCK ||
+        strcmp(a->fw_version, N3_TARGET)) return;
+    int confirm = tg_ui_dialog(a->ui, "Install " RC_PROBE_REPLY "?",
+        "DJI remotes will stop working. Recovery can fail. Keep power on and aircraft off.",
+        "Install", "Cancel", 1);
+#else
     (void)tg_ui_present(a->ui);
     bool have = a->fw_state == RC_FW_OK;
     int confirm = tg_ui_dialog(a->ui, have ? "Update RC firmware?" : "Install RC firmware?",
@@ -513,6 +557,7 @@ static void confirm_install_rcbr(app *a) {
         "then power-cycle goggles after completion. Stock DJI remotes stop working until "
         "restored in-app (from goggles backup) or via DJI Assistant 2 (aircraft must be disarmed).",
         have ? "Update" : "Install", "Cancel", 1);
+#endif
     if (confirm < 0) a->leave = true;
     else if (confirm == 1) start_job(a, JOB_FW_INSTALL);
 }
@@ -520,6 +565,12 @@ static void confirm_install_rcbr(app *a) {
 static void confirm_restore_stock(app *a) {
     if (!a->has_stock_fw || diag_blocked(a, rc_diag_check())) return;
     draw(a);
+#ifdef RC_N3_CUSTOM
+    if (tg_ui_present(a->ui) != 0) return;
+    int confirm = tg_ui_dialog(a->ui, "Restore " N3_TARGET "?",
+        "Experimental N3 recovery. Keep power on and aircraft off. Reboot after completion.",
+        "Restore", "Cancel", 1);
+#else
     (void)tg_ui_present(a->ui);
     char body[320];
     snprintf(body, sizeof body,
@@ -529,6 +580,7 @@ static void confirm_restore_stock(app *a) {
              a->stock_fw.version, a->stock_fw.raw_size);
     int confirm = tg_ui_dialog(a->ui, "Restore stock radio firmware?", body,
                                "Restore", "Cancel", 1);
+#endif
     if (confirm < 0) a->leave = true;
     else if (confirm == 1) {
         a->job.stock_fw = a->stock_fw;
@@ -536,8 +588,7 @@ static void confirm_restore_stock(app *a) {
     }
 }
 
-/* Flash (or restore stock) firmware onto the RC radio. Refused while takeover is on,
- * since flashing restarts the radio, and refused on any non-Goggles-3 hardware. */
+/* Flashing restarts the radio. Require takeover off and a matching build. */
 static void install_firmware(app *a) {
     if (a->fw_state == RC_FW_REBOOT) {
         reboot_notice(a);
@@ -552,6 +603,29 @@ static void install_firmware(app *a) {
         start_job(a, JOB_FW_PROBE);
         return;
     }
+#ifdef RC_N3_CUSTOM
+    if (!n3_device() || diag_blocked(a, rc_diag_check())) return;
+    bool install = a->fw_state == RC_FW_STOCK && !strcmp(a->fw_version, N3_TARGET);
+    bool recover = a->fw_state == RC_FW_UNVERIFIED &&
+                   a->job.verification == RC_VERIFY_NO_REPLY &&
+                   !strcmp(a->job.expected_version, RC_PROBE_REPLY);
+    if (!install && a->fw_state != RC_FW_OK && !recover) {
+        start_job(a, JOB_FW_PROBE);
+        return;
+    }
+    if (tg_ui_dialog(a->ui, "Verify N3 backup?",
+            "Save and check the stock radio package before changing firmware.",
+            "Verify", "Cancel", 1) != 1) return;
+    a->has_stock_fw = rc_stock_fw_find(&a->stock_fw, true) &&
+                      a->stock_fw.cache_verified && !strcmp(a->stock_fw.platform, "zv300") &&
+                      !strcmp(a->stock_fw.version, N3_TARGET);
+    if (!a->has_stock_fw) {
+        notify(a, "Transfer blocked", "Cannot verify the N3 stock backup.");
+        return;
+    }
+    if (install) confirm_install_rcbr(a);
+    else confirm_restore_stock(a);
+#else
     char detected[48] = {0};
     if (!rc_platform_flash_allowed(detected, sizeof detected)) {
         notify(a, "Unsupported goggles hardware",
@@ -569,6 +643,7 @@ static void install_firmware(app *a) {
         return;
     }
     confirm_install_rcbr(a);
+#endif
 }
 
 static void keys_fw_menu(app *a, int key) {
@@ -607,6 +682,7 @@ static void keys_switches(app *a, int key) {
             rc_close(&a->input);
             a->usb_manual_disconnect = false;
             a->cfg.input_mode = a->cfg.input_mode == RC_TRANSPORT_USB ? RC_TRANSPORT_BLE : RC_TRANSPORT_USB;
+            usb_idle_sync(a);
             if (a->cfg.input_mode == RC_TRANSPORT_USB) {
                 if (a->bluetooth_on) {
                     /* Shut down Bluetooth cleanly so BLE and USB never coexist. */
@@ -828,6 +904,7 @@ static void demo_update(rc_input *input, unsigned tick) {
 /* The switches show the system, not what this UI remembers: hci0 up or down, and whether
  * the saved controller is linked (by an earlier process, say) without this UI using it. */
 static void system_poll(app *a) {
+    usb_idle_sync(a);
     bool up = rc_ble_radio_state() == 2;
     bool link = false;
     if (a->cfg.input_mode == RC_TRANSPORT_BLE && up && a->input.fd < 0 && !a->takeover_on && a->cfg.has_saved) {
@@ -930,6 +1007,10 @@ static int backup_stock(tg_ui *ui) {
 
 int main(int argc, char **argv) {
     static app a;   /* Large (channel tables); keep it off the stack. */
+    a.awake_fd = -1;
+#ifdef RC_N3_CUSTOM
+    if (!n3_device()) return 1;
+#endif
     if (argc == 2 && strcmp(argv[1], "--backup-stock") == 0) return backup_stock(NULL);
     a.demo = argc == 2 && strcmp(argv[1], "--demo") == 0;
     if (argc != 1 && !a.demo) {
@@ -946,6 +1027,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+#ifndef RC_N3_CUSTOM
     char platform[48];
     if (!a.demo && rc_detect_device_platform(platform, sizeof platform) &&
         strcmp(platform, "zv300") == 0) {
@@ -954,6 +1036,7 @@ int main(int argc, char **argv) {
         close(a.instance_fd);
         return result;
     }
+#endif
 
     rc_config_load(&a.cfg);
     a.input = (rc_input){.fd = -1, .hci_fd = -1};
@@ -974,6 +1057,7 @@ int main(int argc, char **argv) {
     if (a.ui) tg_ui_close(a.ui);
     /* Keep the instance lock until exit, including the handoff to the relay. */
     rc_job_kind pending = rc_job_wait(&a.job);
+    if (a.awake_fd >= 0) close(a.awake_fd);
     if (a.takeover_on) {
         rc_relay_release(&a.relay);         /* keeps relaying; Bluetooth stays on for it */
         return a.result;

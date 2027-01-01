@@ -12,6 +12,7 @@
 
 enum { SCAN_MS = 1800 };
 
+#ifndef RC_N3_CUSTOM
 struct image_args { const char *path, *md5; rc_diag_status *diag; };
 
 static rc_verification install_image(void *context) {
@@ -38,6 +39,7 @@ static rc_verification fw_transfer_with_diag(const char *path, const char *md5,
 rc_verification rc_fw_transfer(const char *path, const char *md5, const char *stock_version) {
     return fw_transfer_with_diag(path, md5, stock_version, NULL);
 }
+#endif
 
 static void *run(void *arg) {
     rc_job *job = arg;
@@ -84,6 +86,12 @@ static void *run(void *arg) {
     case JOB_FW_INSTALL:
     case JOB_FW_RESTORE: {
         int64_t t0 = tgc_mono_ms();
+#ifdef RC_N3_CUSTOM
+        int result = rc_n3_transfer(job->kind == JOB_FW_RESTORE);
+        if (result == RC_DIAG_BUSY || result == RC_DIAG_ERROR) job->diag = result;
+        job->verification = result == 0 ? RC_VERIFY_REBOOT :
+                            result == 2 ? RC_VERIFY_INCOMPLETE : RC_TRANSFER_FAILED;
+#else
         char raw_path[TGC_PATH_MAX];
         char md5[33];
         if (job->kind == JOB_FW_INSTALL) {
@@ -94,6 +102,7 @@ static void *run(void *arg) {
         } else {
             job->verification = RC_TRANSFER_FAILED;
         }
+#endif
         if (job->diag != RC_DIAG_OK) {
             tgc_log('W', "rc_bridge", "%s transfer blocked: %s",
                     job->kind == JOB_FW_INSTALL ? "RC Bridge" : "Stock",

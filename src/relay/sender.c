@@ -74,7 +74,18 @@ static void *send_loop(void *arg) {
                 pthread_mutex_unlock(&s->mutex);
                 continue;
             }
+#ifdef RC_N3_CUSTOM
+            if (!rc_nrf_link_probe(&link)) {
+                tgc_log('E', "rc_bridge", "N3 firmware probe failed. RC output disabled.");
+                pthread_mutex_lock(&s->mutex);
+                s->state = RC_TX_PROBE_FAILED;
+                s->fw_version[0] = 0;
+                pthread_mutex_unlock(&s->mutex);
+                break;
+            }
+#else
             (void)rc_nrf_link_probe(&link);
+#endif
             pthread_mutex_lock(&s->mutex);
             s->state = RC_TX_READY;
             if (link.version[0]) snprintf(s->fw_version, sizeof s->fw_version, "%s", link.version);
