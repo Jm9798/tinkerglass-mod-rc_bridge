@@ -7,7 +7,10 @@
   "platforms": { "zv300": "1.0.900" },
   "summary": "Experimental same-version stock GFSK radio restore test for Goggles N3.",
   "description": "Checks the running stock radio and backs up the local DJI module 1403 package. Only offers to reinstall 48.00.07.47 on a matching N3 radio with explicit confirmation. Experimental. A failed transfer can leave the radio unusable.",
-  "authors": [{ "name": "Jm9798", "github": "https://github.com/Jm9798" }],
+  "authors": [
+    { "name": "Jm9798", "github": "https://github.com/Jm9798" },
+    { "name": "j4sper-FPV", "github": "https://github.com/j4sper-FPV" }
+  ],
   "license": "AGPL-3.0-or-later",
   "links": {
     "source": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge",

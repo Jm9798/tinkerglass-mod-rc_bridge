@@ -2,12 +2,15 @@
   "schema": 3,
   "id": "rc_bridge",
   "name": "RC Bridge",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "sdk": "^1.1.0",
   "platforms": { "zv902": "1.0.1600" },
   "summary": "Bridge BLE or USB HID controllers to DJI O4/O3 air units and Avata 2.",
-  "description": "Connect a BLE HID or USB OTG HID controller (such as an ELRS radio), customize per-controller channel mappings, and relay low-latency stick and switch frames to O4/O3 SBUS air units or Avata 2. Requires flashing custom firmware onto the goggles' on-board Nordic nRF52810 RC radio co-processor, which disables stock DJI remotes (FPV RC 3 / Motion 3) until stock goggles firmware is restored via DJI Assistant 2 Refresh.",
-  "authors": [{ "name": "Jm9798", "github": "https://github.com/Jm9798" }],
+  "description": "Connect a BLE HID or USB OTG HID controller (such as an ELRS radio), customize per-controller channel mappings, and relay low-latency stick and switch frames to O4/O3 SBUS air units or Avata 2. Flashes custom RCBR/2.5 firmware onto the Goggles 3 (zv902) nRF52810 RC co-processor with runtime hardware guard, DUSS 0x1E07 conflict protection, post-reboot version verification, in-app one-click stock radio restore (from the goggles' verified on-device backup, with DJI Assistant 2 as fallback), and a built-in 5-page Help guide.",
+  "authors": [
+    { "name": "Jm9798", "github": "https://github.com/Jm9798" },
+    { "name": "j4sper-FPV", "github": "https://github.com/j4sper-FPV" }
+  ],
   "license": "AGPL-3.0-or-later",
   "links": {
     "source": "https://github.com/Jm9798/tinkerglass-mod-rc_bridge",
@@ -18,9 +21,9 @@
   "requires": { "core.menu": "^1.0.0", "core.display": "^1.0.0" },
   "capabilities": [
     "connects to a Bluetooth LE HID or USB OTG HID controller",
-    "flashes custom firmware onto the goggles' on-board nRF52810 RC radio co-processor when requested (disables stock DJI remotes until stock firmware is refreshed via DJI Assistant 2)",
+    "flashes custom RCBR/2.5 firmware or restores the goggles' own verified stock DJI radio firmware onto the Goggles 3 (zv902) nRF52810 co-processor when requested, with DUSS 0x1E07 conflict checks and post-reboot version verification (stock DJI remotes stop working while custom firmware is installed until restored in-app or via DJI Assistant 2)",
     "runs a separate relay program only while RC takeover is switched on, including in live view",
-    "draws a live channel display and reads goggles buttons while open"
+    "draws a live channel display and 5-page Help guide, and reads goggles buttons while open"
   ],
   "build": {
     "bins": {

@@ -4,7 +4,7 @@
 >
 > - **Experimental / Testing Stage:** This project is still in **alpha / experimental testing**. Do **not** install or flash it unless you fully understand and accept the risk of damaging your goggles.
 > - **Risk of bricking the radio chip (stock remotes unusable):** This mod flashes custom firmware (`RCBR/2.5`) onto the goggles' on-board **Nordic nRF52810** 2.4 GHz RC co-processor. A firmware bug, power loss, mismatched hardware, or an incompatible goggles firmware version can **brick the radio chip or lock it out of DFU mode**, leaving **stock DJI remotes (DJI FPV Remote Controller 3, RC Motion 3, etc.) permanently unusable** unless the chip is physically recovered via SWD or repaired by DJI.
-> - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, restore stock radio firmware directly in the RC Bridge UI (from the goggles' own on-device backup) or via **DJI Assistant 2** (see [Restoring Stock Firmware](#restoring-stock-firmware) below; both paths are verified on Goggles 3).
+> - **Stock DJI remotes will stop working:** Even when everything works normally, while the custom nRF firmware is installed, **stock DJI remotes cannot connect to the goggles**. To use a stock DJI remote again, restore stock radio firmware directly in the RC Bridge UI (one-click, no PC needed, from the goggles' own on-device backup) or via **DJI Assistant 2** as a fallback (see [Restoring Stock Firmware](#restoring-stock-firmware-re-enabling-stock-dji-remotes) below; both paths are verified on Goggles 3).
 > - **DJI Goggles 3 (`zv902`)** — The standard build targets firmware `01.00.1600`. The UI and `rc_flash` enforce the G3 hardware checks and refuse to flash Goggles N3.
 > - **DJI Goggles N3 (`zv300`)** — A separate [N3 stock test build](n3/README.md) completed a same-version stock restore on one N3. Custom firmware remains disabled on N3.
 > - **Tested aircraft:** Verified on **DJI O4 Air Unit (standard / Lite)**, **DJI O4 Air Unit Pro**, **DJI Avata 2**, and community-reported working on **DJI Neo**. Other air units (e.g. O3 Air Unit) should work in theory.
@@ -32,7 +32,7 @@ Inside DJI Goggles 3, a dedicated **Nordic nRF52810** co-processor handles the 2
 - **Per-Controller Channel Profiles**: Channel mappings and directions (`CH1–CH13` + Gimbal Dial, Pause/RTH, Record) are saved independently per controller under `profiles/` (keyed by BLE MAC or USB `VID:PID` + product name).
 - **Automatic Aircraft Protocol & Stick Range Detection**: Reads `/cali/sdr/nvram/pigeon_current_type` when relay starts and every 2 seconds to automatically choose Mode 4 (`0x10`, O4/O3 SBUS range `172..992..1812` = `987..1500..2012 us`) or Mode 3 (`0x0c`, Avata 2 / RC3 native range `364..1024..1684`).
 - **Low-Latency Event-Driven Relay**: Background `rc_relay` runs at real-time `SCHED_FIFO` priority, wakes immediately on incoming reports, keeps USB frames fresh when sticks are motionless, stops sending immediately on disconnect to trigger flight-controller failsafe/RTH, and reconnects automatically in the background.
-- **In-UI Firmware Installer & One-Click Stock Restore**: Bundles the custom `RCBR/2.5` nRF firmware image (`assets/nrf_fw.bin`) with probe detection (`RCBR/2.5`, `Stock fw`, or `DFU / None`), dual DFU recovery triggers, runtime `zv902` hardware lock, and **in-app one-click stock firmware restore** using the goggles' own verified on-device backup (no PC needed, no DJI binaries bundled).
+- **In-UI Firmware Installer & One-Click Stock Restore**: Bundles the custom `RCBR/2.5` nRF firmware image (`assets/nrf_fw.bin`) with exact version probing (`RCBR/2.5`, stock version e.g. `48.00.00.84`, or `DFU / None`), DUSS `0x1E07` conflict protection, negotiated transfer block sizes, post-reboot `boot_id` version verification, runtime `zv902` hardware lock, and **in-app one-click stock firmware restore** using the goggles' own verified on-device backup (no PC needed, no DJI binaries bundled).
 - **Built-In 5-Page User Guide (`? Help`)**: Accessible from the top-right `? Help` pill (press **Up** from the switch row or **Right** past `Channels`), covering quick start, BLE/USB OTG setup & troubleshooting, O4/SBUS mapping, Avata 2/RC3 button behavior, and stock restore.
 
 ## When Firmware shows `0x1E07 busy`
@@ -85,17 +85,15 @@ The same check applies to custom installation and updates. RC Bridge records the
 
 After reboot, the radio must report the expected version (`RCBR/2.5` for the bundled image). A missing or mismatched reply keeps verification pending and RC takeover off. Reopen RC Bridge to retry the check. An interrupted or unrecorded transfer cannot be confirmed automatically. Check the log before any further firmware operation. This check compares the reported running version and does not read back the flash.
 
-### Option 2: DJI Assistant 2 Refresh (Fallback)
+### Option 2: DJI Assistant 2 Refresh (PC Fallback)
 
-If no local stock `1403` package is found on the goggles, you can always refresh stock goggles firmware with a PC (verified end-to-end with `RCBR/2.5`):
+Only needed if no local stock `1403` package is found on the goggles (or if you prefer a full stock DJI refresh with a PC):
 
 1. Power off the goggles completely.
 2. **Hold the `BACK` button while powering on** so the goggles boot into the stock DJI UI and stock USB mode (bypassing TinkerGlass).
 3. Connect the goggles to your computer via USB and open **DJI Assistant 2 (Consumer Drones Series)**.
 4. Select your Goggles 3 and click **Refresh** (or update to a stock firmware version).
 5. `RCBR/2.5` implements both the stock `0x69 cmd_id=1` version query and `0x69 cmd_id=7` (`WL_CMD_FW_ENTRY`) ACK + DFU entry sequence, allowing DJI Assistant 2 to recognize module `1403`, enter the nRF52810 bootloader, and restore the original radio firmware alongside the stock goggles system.
-
-*(Note: After flashing or restoring any nRF firmware image, always power-cycle the goggles once so the nRF52810 exits DFU mode and boots the newly flashed image.)*
 
 ## USB OTG Setup & Troubleshooting
 
@@ -147,6 +145,11 @@ Pack the standalone TinkerGlass mod archive (from the `tinkerglass` platform che
 ```bash
 ./bin/tg.js dev pack --dir=../tinkerglass-mod-rc_bridge
 ```
+
+## Contributors
+
+- [Jm9798](https://github.com/Jm9798) — Creator & maintainer
+- [j4sper-FPV](https://github.com/j4sper-FPV) — DUSS `0x1E07` conflict detection, negotiated radio transfer blocks, post-reboot version verification, and Goggles N3 stock backup & restore verification
 
 ## License
 
