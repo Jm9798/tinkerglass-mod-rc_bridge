@@ -140,6 +140,8 @@ static void draw_switch(tg_ui *ui, const rc_view_state *st, rc_switch which, int
             color = accent;
         }
         else if (st->fw_state == RC_FW_STOCK) { snprintf(value, sizeof value, "Stock fw"); color = muted; }
+        else if (st->fw_state == RC_FW_BUSY) { snprintf(value, sizeof value, "0x1E07 busy"); color = warn; }
+        else if (st->fw_state == RC_FW_DIAG_ERROR) { snprintf(value, sizeof value, "Check failed"); color = warn; }
         else if (st->fw_state == RC_FW_FAILED) { snprintf(value, sizeof value, "Install failed"); color = danger; }
         else { snprintf(value, sizeof value, "DFU / None"); color = warn; }
         break;
@@ -168,7 +170,8 @@ static void draw_switch(tg_ui *ui, const rc_view_state *st, rc_switch which, int
                        focused ? accent : dim_text);
     }
     if (which == RC_SWITCH_FIRMWARE && !st->takeover_on)
-        text_right(ui, TG_FONT_SMALL, x + w - 16, SW_Y + 6, st->fw_state == RC_FW_OK ? "Upd" : "Set",
+        text_right(ui, TG_FONT_SMALL, x + w - 16, SW_Y + 6,
+                   rc_fw_needs_recheck(st->fw_state) ? "Retry" : st->fw_state == RC_FW_OK ? "Upd" : "Set",
                    focused ? accent : dim_text);
     int max_w = w - 32;
     size_t vlen = strlen(value);
@@ -403,7 +406,7 @@ void rc_view_main(tg_ui *ui, const rc_view_state *st) {
     tg_ui_text(ui, TG_FONT_TITLE, LEFT, CARD_Y + 20, "RC Bridge", white);
     tx_badge(ui, st);
 
-    enum { GAP = 14, SW_MODE = 120, SW_BT = 150, SW_FW = 215, SW_TAKEOVER = 175, SW_RESET = 135 };
+    enum { GAP = 14, SW_MODE = 120, SW_BT = 150, SW_FW = 240, SW_TAKEOVER = 175, SW_RESET = 135 };
     int sw_controller = RIGHT - LEFT - SW_MODE - SW_BT - SW_FW - SW_TAKEOVER - SW_RESET - 5 * GAP;
     int sx = LEFT;
     draw_switch(ui, st, RC_SWITCH_MODE, sx, SW_MODE);            sx += SW_MODE + GAP;

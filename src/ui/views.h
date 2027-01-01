@@ -18,7 +18,13 @@ enum { RC_FOCUS_SWITCHES = 0, RC_FOCUS_ROWS = 1 + RC_OUT_CHANNELS };
 typedef enum { RC_CELL_INPUT, RC_CELL_DIRECTION } rc_cell;
 typedef enum { RC_SWITCH_MODE, RC_SWITCH_BLUETOOTH, RC_SWITCH_CONTROLLER, RC_SWITCH_FIRMWARE, RC_SWITCH_TAKEOVER, RC_SWITCH_RESET, RC_SWITCH_COUNT } rc_switch;
 /* Firmware status reported by probe or install. */
-typedef enum { RC_FW_UNKNOWN, RC_FW_STOCK, RC_FW_OK, RC_FW_FAILED } rc_fw_state;
+typedef enum {
+    RC_FW_UNKNOWN, RC_FW_STOCK, RC_FW_OK, RC_FW_FAILED, RC_FW_BUSY, RC_FW_DIAG_ERROR
+} rc_fw_state;
+
+static inline bool rc_fw_needs_recheck(rc_fw_state state) {
+    return state == RC_FW_BUSY || state == RC_FW_DIAG_ERROR;
+}
 
 typedef struct {
     const rc_input *input;

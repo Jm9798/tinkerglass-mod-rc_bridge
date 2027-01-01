@@ -33,6 +33,16 @@ Inside DJI Goggles 3, a dedicated **Nordic nRF52810** co-processor handles the 2
 - **Low-Latency Event-Driven Relay**: Background `rc_relay` runs at real-time `SCHED_FIFO` priority, wakes immediately on incoming reports, keeps USB frames fresh when sticks are motionless, stops sending immediately on disconnect to trigger flight-controller failsafe/RTH, and reconnects automatically in the background.
 - **In-UI Firmware Installer**: Bundles the custom `RCBR/2.5` nRF firmware image (`assets/nrf_fw.bin`) with probe detection (`RCBR/2.5`, `Stock fw`, or `DFU / None`) and dual DFU recovery triggers.
 
+## When Firmware shows `0x1E07 busy`
+
+RC Bridge needs exclusive access to the DUSS `test/diag` address for firmware detection, installation and RC takeover. Look Up and other mods that use the head IMU can keep this address occupied through the TinkerGlass hub. RC Bridge checks the actual socket, so it can also detect conflicts with other apps. It leaves them running.
+
+1. Disable Look Up and any other active IMU consumers, or close the app using the address.
+2. Select **Firmware** to retry detection. This step only checks the radio.
+3. If you still want to install or update the firmware, select **Firmware** again and review the confirmation dialog.
+
+A busy address tells you nothing about which firmware is installed. If RC Bridge cannot verify ownership of the socket, it shows **Check failed** and stops before sending any radio command.
+
 ## Estimated Latency vs. Stock DJI FPV RC 3
 
 Thanks to the event-driven real-time relay (`SCHED_FIFO`, zero polling sleep on incoming reports), **wired USB OTG matches stock DJI FPV RC 3 latency**, while **wireless BLE adds only ~5 ms**:

@@ -6,7 +6,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum { RC_TX_WAITING, RC_TX_READY, RC_TX_SENDING, RC_TX_ERROR } rc_tx_state;
+typedef enum {
+    RC_TX_WAITING, RC_TX_READY, RC_TX_SENDING, RC_TX_ERROR,
+    RC_TX_DIAG_BUSY, RC_TX_DIAG_ERROR
+} rc_tx_state;
 
 typedef struct {
     pthread_t thread;

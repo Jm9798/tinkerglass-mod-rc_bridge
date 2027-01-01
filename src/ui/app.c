@@ -102,6 +102,17 @@ static void notify(app *a, const char *title, const char *fmt, ...) {
     a->redraw = true;
 }
 
+static bool diag_blocked(app *a, rc_diag_status status) {
+    if (status == RC_DIAG_OK) return false;
+    a->fw_version[0] = '\0';
+    a->fw_state = status == RC_DIAG_BUSY ? RC_FW_BUSY : RC_FW_DIAG_ERROR;
+    notify(a, rc_diag_problem(status), "%s", status == RC_DIAG_BUSY
+           ? "Disable Look Up or other IMU mods, or close the app using this address. "
+             "Select Firmware to check again."
+           : "RC Bridge could not open the radio link. Select Firmware to check again.");
+    return true;
+}
+
 static bool save_settings(app *a) {
     if (rc_config_save(&a->cfg)) return true;
     notify(a, "Settings not saved", "Could not write RC settings. Check device storage before enabling takeover.");
@@ -152,6 +163,11 @@ static bool relay_refresh(app *a) {
     a->relay_unknown = false;
     a->takeover_on = true;
     if (!st->sending) return takeover_off(a);
+    if (st->tx_state == RC_TX_DIAG_BUSY || st->tx_state == RC_TX_DIAG_ERROR) {
+        if (takeover_off(a))
+            diag_blocked(a, st->tx_state == RC_TX_DIAG_BUSY ? RC_DIAG_BUSY : RC_DIAG_ERROR);
+        return false;
+    }
     a->relay_lost = !st->linked;
     a->input.transport = (rc_transport)st->transport;
     a->cfg.input_mode = (rc_transport)st->transport;
@@ -196,7 +212,7 @@ static bool takeover_on(app *a) {
         notify(a, "RC takeover", "The controller disconnected. RC takeover stays OFF.");
         return false;
     }
-    if (!save_settings(a)) return false;
+    if (diag_blocked(a, rc_diag_check()) || !save_settings(a)) return false;
     if (a->plan.status != RC_PLAN_OK ||
         !rc_relay_start(&a->relay, &a->input, RC_MODE_SEND)) {
         notify(a, "RC takeover", "The relay did not start. RC takeover stays OFF.");
@@ -204,6 +220,7 @@ static bool takeover_on(app *a) {
     }
     a->takeover_on = true;
     (void)relay_refresh(a);
+    if (!a->takeover_on) return false;
     tgc_log('I', APP, "RC takeover ON");
     a->redraw = true;
     return true;
@@ -256,6 +273,8 @@ static int first_found_entry(app *a) {
 static void job_finished(app *a, rc_job_kind kind) {
     rc_job *job = &a->job;
     a->redraw = true;
+    if (kind == JOB_FW_PROBE && a->takeover_on) return;
+    if (diag_blocked(a, job->diag)) return;
     switch (kind) {
     case JOB_NONE:
         break;
@@ -301,7 +320,6 @@ static void job_finished(app *a, rc_job_kind kind) {
         }
         break;
     case JOB_FW_PROBE:
-        if (a->takeover_on) break;
         a->fw_state = job->ok ? RC_FW_OK : (job->fw_stock ? RC_FW_STOCK : RC_FW_UNKNOWN);
         snprintf(a->fw_version, sizeof a->fw_version, "%s", job->ok ? job->fw_version : "");
         break;
@@ -443,6 +461,12 @@ static void install_firmware(app *a) {
         notify(a, "Firmware", "Switch RC takeover OFF before installing.");
         return;
     }
+    if (rc_fw_needs_recheck(a->fw_state)) {
+        /* Retry only the probe. Installation always needs a separate action. */
+        start_job(a, JOB_FW_PROBE);
+        return;
+    }
+    if (diag_blocked(a, rc_diag_check())) return;
     draw(a);                         /* The dialog opens over the current page. */
     (void)tg_ui_present(a->ui);
     bool have = a->fw_state == RC_FW_OK;
@@ -634,7 +658,7 @@ static void draw(app *a) {
     rc_view_main(a->ui, &st);
     if (a->devices_open)
         rc_view_devices(a->ui, &st, a->found, a->found_count, a->scanned, a->dev_sel);
-    if (a->job.kind != JOB_NONE && a->job.kind != JOB_FW_PROBE)
+    if (a->job.kind != JOB_NONE && (a->job.kind != JOB_FW_PROBE || rc_fw_needs_recheck(a->fw_state)))
         rc_view_card(a->ui, rc_job_title(a->job.kind), rc_job_text(a->job.kind), NULL);
     else if (a->notice[0])
         rc_view_card(a->ui, a->notice_title, a->notice, "Press any key");
@@ -776,7 +800,7 @@ int main(int argc, char **argv) {
     if (!a.demo) system_poll(&a);
     if (!a.demo) {
         if (a.takeover_on) a.fw_state = RC_FW_OK;
-        else (void)rc_job_start(&a.job, JOB_FW_PROBE);
+        else if (!rc_fw_needs_recheck(a.fw_state)) (void)rc_job_start(&a.job, JOB_FW_PROBE);
     }
     a.redraw = true;
 

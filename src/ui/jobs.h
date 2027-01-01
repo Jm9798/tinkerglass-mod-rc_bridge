@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 #include "input.h"
+#include "duss_diag.h"
 
 /* Slow operations run off the UI thread, one at a time. */
 typedef enum {
@@ -15,7 +16,7 @@ typedef enum {
     JOB_BT_STOP,
     JOB_SCAN,
     JOB_CONNECT,
-    JOB_FW_PROBE,     /* Silent startup probe for firmware presence & version. */
+    JOB_FW_PROBE,     /* Startup probe or explicit recheck after a conflict. */
     JOB_FW_CHECK,     /* Is our nRF firmware reachable over the host link? */
     JOB_FW_INSTALL,   /* Flash the nRF firmware image. */
 } rc_job_kind;
@@ -29,6 +30,7 @@ typedef struct {
     /* Results. */
     bool ok;
     bool fw_stock;
+    rc_diag_status diag;
     int count;
     char fw_version[24];
     rc_ble_device devices[RC_MAX_DEVICES];

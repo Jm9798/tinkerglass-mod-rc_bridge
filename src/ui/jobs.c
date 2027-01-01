@@ -38,6 +38,11 @@ static void *run(void *arg) {
         job->fw_version[0] = '\0';
         job->fw_stock = false;
         rc_nrf_probe_status st = rc_nrf_probe_isolated(job->fw_version, sizeof job->fw_version);
+        if (st == RC_PROBE_BUSY || st == RC_PROBE_DIAG_ERROR) {
+            job->diag = st == RC_PROBE_BUSY ? RC_DIAG_BUSY : RC_DIAG_ERROR;
+            tgc_log('W', "rc_bridge", "RC firmware probe blocked: %s", rc_diag_problem(job->diag));
+            break;
+        }
         job->ok = st == RC_PROBE_CUSTOM;
         job->fw_stock = st == RC_PROBE_STOCK;
         tgc_log('I', "rc_bridge", "RC firmware probe: %s%s%s",
@@ -50,7 +55,13 @@ static void *run(void *arg) {
         int64_t t0 = tgc_mono_ms();
         /* NULL/NULL: nrf_link resolves the shipped image + md5 and the rc_flash
          * helper from /proc/self/exe. Blocks ~50 s while the radio reflashes. */
-        job->ok = rc_nrf_install_firmware(NULL, NULL) == 0;
+        int result = rc_nrf_install_firmware(NULL, NULL);
+        if (result == RC_DIAG_BUSY || result == RC_DIAG_ERROR) {
+            job->diag = result;
+            tgc_log('W', "rc_bridge", "RC firmware install blocked: %s", rc_diag_problem(job->diag));
+            break;
+        }
+        job->ok = result == 0;
         tgc_log(job->ok ? 'I' : 'E', "rc_bridge", "RC firmware install %s after %lld ms",
                 job->ok ? "ok" : "FAILED", (long long)(tgc_mono_ms() - t0));
         break;
@@ -64,6 +75,7 @@ bool rc_job_start(rc_job *job, rc_job_kind kind) {
     if (job->kind != JOB_NONE || kind == JOB_NONE) return false;
     job->kind = kind;
     job->ok = false;
+    job->diag = RC_DIAG_OK;
     job->count = 0;
     atomic_store(&job->done, false);
     if (pthread_create(&job->thread, NULL, run, job) == 0) return true;
@@ -90,6 +102,7 @@ bool rc_job_owns_input(const rc_job *job) {
 
 const char *rc_job_title(rc_job_kind kind) {
     if (kind == JOB_FW_INSTALL) return "Installing RC firmware";
+    if (kind == JOB_FW_PROBE) return "RC firmware";
     return kind == JOB_FW_CHECK ? "RC takeover" : "Bluetooth";
 }
 
