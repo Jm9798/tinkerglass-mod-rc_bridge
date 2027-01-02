@@ -3,12 +3,7 @@
 #define RC_N3_VERSION_H
 
 #include "../firmware/flasher/duss_client.h"
-#include "../src/shared/platform_guard.h"
-
-static bool n3_device(void) {
-    char platform[48];
-    return rc_detect_device_platform(platform, sizeof platform) && !strcmp(platform, "zv300");
-}
+#include "target.h"
 
 /* One stock get_version. No RCBR probe or fallback for a silent radio. */
 static bool n3_version(char version[24], char detail[128]) {

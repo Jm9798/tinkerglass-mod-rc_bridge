@@ -38,6 +38,7 @@
 #include "relay_proto.h"
 #include "s2_codec.h"
 #include "sender.h"
+#include "usb_awake.h"
 #include "tgc.h"
 
 static const char APP[] = "rc_bridge";
@@ -187,6 +188,17 @@ int main(int argc, char **argv) {
     if (!sending && strcmp(argv[5], RC_MODE_HOLD) != 0 && strcmp(argv[5], RC_MODE_USB_HOLD) != 0) return 2;
     rc_config cfg;
     if (!rc_config_load(&cfg) && sending) return 1;
+    /* Acquire an independent hold before advertising a running relay. It
+     * stays open through USB reconnects and ends with this process. */
+    int awake_fd = -1;
+    if (is_usb && sending) {
+        awake_fd = rc_awake_open();
+        if (!rc_awake_ready(awake_fd, 1000)) {
+            tgc_log('E', APP, "Relay cannot confirm USB idle prevention");
+            if (awake_fd >= 0) close(awake_fd);
+            return 1;
+        }
+    }
     int listener = listen_socket();
     static rc_input input = {.fd = -1, .hci_fd = -1};
     if (is_usb) {
@@ -399,6 +411,7 @@ int main(int argc, char **argv) {
             close(clients[i]);
         }
     close(listener);
+    if (awake_fd >= 0) close(awake_fd);
     if (handed_back) {
         rc_detach(&input);                 /* the UI owns the link again */
     } else {

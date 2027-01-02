@@ -40,8 +40,14 @@ bool rc_nrf_link_keepalive(rc_nrf_link *link);
 bool rc_nrf_link_signal(rc_nrf_link *link, uint8_t rssi_abs, uint8_t quality);
 void rc_nrf_link_close(rc_nrf_link *link);
 
+#ifdef RC_N3_CUSTOM
+/* The N3 helper owns image selection and the persistent verification record.
+ * Exit 2 means the transfer started but completion could not be confirmed. */
+int rc_n3_transfer(bool restore);
+#else
 /* One-shot flash. 0 means transfer acknowledged (UI verifies version after reboot),
  * RC_DIAG_BUSY/ERROR if blocked before DFU, or -1 on other failures. */
 int rc_nrf_install_firmware(const char *image_path, const char *md5hex);
+#endif
 
 #endif

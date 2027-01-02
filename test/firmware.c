@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,20 +10,43 @@ static uint8_t uart_tx_log[64];
 static uint8_t *uart_dma_ptr;
 static enum { FULL, SHORT, TIMEOUT } mode;
 static unsigned segments, total;
+#ifdef RC_N3_CUSTOM
+static uint32_t pins[16], cs_low, cs_high, first_tx, first_rx;
+static bool short_tail;
+#endif
 static uint32_t *reg(uint32_t addr) {
     if (addr == 0xe000e100u) return &irq;
     if (addr == 0x50000730u) return &p0_pin_cnf_12;
+#ifdef RC_N3_CUSTOM
+    if (addr >= 0x50000700u && addr < 0x50000740u) return &pins[(addr - 0x50000700u)/4];
+    if (addr == 0x50000508u) return &cs_high;
+    if (addr == 0x5000050cu) return &cs_low;
+#endif
     if (addr == 0x50000508u || addr == 0x5000050cu || addr == 0x50000518u) return &p0_dummy;
     assert(addr >= 0x40000000u && addr < 0x40011000u);
     if (addr == 0x40004118u && regs[0x4010/4]) {
         regs[0x4010/4] = 0;
         unsigned count = regs[0x4538/4];
+#ifdef RC_N3_CUSTOM
+        assert(cs_low == (1u << 10) && !cs_high);
+        assert(count <= 0x3ff && (count == 1020 || count == 11));
+        if (count == 1020) {
+            first_rx = regs[0x4534/4];
+            first_tx = regs[0x4544/4];
+        } else {
+            assert(regs[0x4534/4] == first_rx + 1020);
+            assert(regs[0x4544/4] == first_tx + 1020);
+        }
+#endif
         assert(count <= 1031 && count == regs[0x4548/4]);
         ++segments;
         total += count;
         regs[0x4118/4] = mode != TIMEOUT;
         regs[0x453c/4] = count - (mode == SHORT);
         regs[0x454c/4] = count;
+#ifdef RC_N3_CUSTOM
+        if (short_tail && count == 11) --regs[0x454c/4];
+#endif
     }
     if (addr == 0x40004104u && regs[0x4014/4]) regs[0x4104/4] = 1;
     if (addr == 0x40002120u && regs[0x2008/4]) {
@@ -72,8 +96,28 @@ int main(void) {
     TIMER_REG(0x548u) = 10;
     packet(RC_CID_KEEPALIVE, 0);
     assert(!process_transfer(true));
+#ifdef RC_N3_CUSTOM
+    spim0_init();
+    assert(SPIM_PSEL_SCK == 9 && SPIM_PSEL_MOSI == 6 && SPIM_PSEL_MISO == 5);
+    assert(pins[9] == 0x203 && pins[6] == 0x203 && pins[5] == 0);
+    assert(cs_high == 1u << CSN_PIN);
+    cs_low = cs_high = 0;
+    assert(spim0_transfer(txbuf, rxbuf, XFER_LEN));
+    assert(segments == 2 && total == XFER_LEN && cs_high == 1u << CSN_PIN);
+    cs_low = cs_high = 0;
+    short_tail = true;
+    packet(RC_CID_STICK, 13);
+    assert(!spim0_transfer(txbuf, rxbuf, XFER_LEN));
+    assert(cs_high == 1u << CSN_PIN && !process_transfer(false) && !uart_pending);
+    short_tail = false;
+    for (unsigned i = 1; i < 31; ++i) assert(!process_transfer(false));
+    assert(process_transfer(false));
+    packet(RC_CID_KEEPALIVE, 0);
+    assert(!process_transfer(true));
+#else
     assert(spim0_transfer(txbuf, rxbuf, XFER_LEN));
     assert(segments == 1 && total == XFER_LEN);
+#endif
     packet(RC_CID_STICK, 13);
     assert(!process_transfer(true));
     rc_send_sticks_to_baseband();
@@ -82,6 +126,9 @@ int main(void) {
     assert(uart_tx_log[7] == 42u);
     TIMER_REG(0x548u) = 100;
     for (mode = SHORT; mode <= TIMEOUT; ++mode) {
+#ifdef RC_N3_CUSTOM
+        cs_high = cs_low = 0;
+#endif
         bool complete = spim0_transfer(txbuf, rxbuf, XFER_LEN);
         assert(!complete && !process_transfer(complete));
         rc_send_sticks_to_baseband();
@@ -102,7 +149,15 @@ int main(void) {
     assert(bytes == 20);
     packet(RC_CID_PROBE, 0);
     process_transfer(true);
+#ifdef RC_N3_CUSTOM
+    status_sent = true;
+    last_status_us = now_us();
+#endif
     rc_build_report_frame(txbuf, sizeof txbuf);
+#ifdef RC_N3_CUSTOM
+    assert(txbuf[0] == 0x96 && txbuf[5] == 1);
+    assert(!memcmp(txbuf + 7 + 11, "RCBR/2.5-N3", sizeof "RCBR/2.5-N3" - 1));
+#endif
     process_transfer(false);
     assert(probe.pending);
     {

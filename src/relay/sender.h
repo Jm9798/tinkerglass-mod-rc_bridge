@@ -8,7 +8,7 @@
 
 typedef enum {
     RC_TX_WAITING, RC_TX_READY, RC_TX_SENDING, RC_TX_ERROR,
-    RC_TX_DIAG_BUSY, RC_TX_DIAG_ERROR
+    RC_TX_DIAG_BUSY, RC_TX_DIAG_ERROR, RC_TX_PROBE_FAILED
 } rc_tx_state;
 
 typedef struct {

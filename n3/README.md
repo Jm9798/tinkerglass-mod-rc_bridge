@@ -1,5 +1,7 @@
 # Goggles N3 stock radio restore
 
+This page covers the stock-only package. The separate [N3 custom firmware port](CUSTOM.md) includes its own recovery path. The stock-only package requires a running stock radio and cannot restore a custom installation.
+
 **The same-version stock restore passed on one Goggles N3.** After reboot, the tester confirmed that the DJI Motion Controller worked with a DJI Neo 1 using the restored goggles.
 
 | Test on 31 December 2026 | Result |
@@ -37,7 +39,9 @@ With the corrected length check, both pre-transfer queries reported `zv300 gfsk 
 
 After reboot, TinkerGlass logged `Verified stock radio version 48.00.07.47 after reboot.` This requires an acknowledged transfer, a changed boot ID and a matching live version. The pending record cleared. DJI's own startup log independently reported the same hardware and version. The goggles clock moved backwards at reboot, so log order and the boot ID check establish the sequence.
 
-The controller check adds functional evidence to the version checks. The test did not establish whether the original pairing survived without re-pairing. Flash contents were not read back, and recovery from custom firmware remains untested.
+The controller check adds functional evidence to the version checks. The test did not establish whether the original pairing survived without re-pairing. Flash contents were not read back.
+
+On 1 January 2027, the tester separately reported a [successful return from custom firmware to stock](CUSTOM.md#custom-to-stock-test) and confirmed that the DJI Motion Controller worked again.
 
 ## Local build and tests
 

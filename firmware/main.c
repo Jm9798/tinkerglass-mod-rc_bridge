@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * rc_bridge nRF firmware — persistent RC-link emulator for the DJI
- * Goggles 3 (zv902 / 01.00.1600) on-board Nordic radio co-processor
+ * Goggles 3 (zv902) or experimental N3 (zv300) Nordic radio co-processor
  * (nRF52810, Cortex-M4 no FPU).
  *
  * Two outputs: SPI (SPIM0 -> gfsk) reports RC connection status and serial to the host;
  * UARTE0 (-> baseband) relays the 13-byte stick frame to the air unit / aircraft.
  * Live stick values arrive from the host (rc_relay) over the host->firmware DUML channel.
  *
- * Layout (firmware.ld): runs from flash 0x1000 (MBR at 0..0x1000), SP=0x20005678.
+ * Layout (firmware.ld): runs from flash 0x1000, with the board's stock initial SP.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -89,8 +89,16 @@ _Static_assert(RC_SERIAL_LEN <= 47u, "RC_SERIAL_LEN exceeds 50-byte reply buffer
 #define HB_US          1000000u  /* 1 Hz stock RC3 (rc171) identity & heartbeat cadence */
 #define INPUT_US        120000u
 #define SPI_WAIT_LIMIT 3000000u
-#define DMA_CHUNK XFER_LEN /* Transfer full 1031-byte frame in a single EasyDMA transaction */
+#ifdef RC_N3_CUSTOM
+/* Preserve the 1031-byte wire frame and a single CS assertion. Keep both
+ * RAM pointers word-aligned and each count within the 10-bit MAXCNT. */
+#define DMA_CHUNK 1020u
+#define INITIAL_SP 0x20006000u
+_Static_assert(DMA_CHUNK <= 0x3ff && DMA_CHUNK % 4 == 0, "Invalid N3 DMA count");
+#else
+#define DMA_CHUNK XFER_LEN
 #define INITIAL_SP 0x20005678u
+#endif
 
 #ifndef RC_FIRMWARE_TEST
 static inline void dsb(void) { __asm volatile("dsb" ::: "memory"); }
@@ -298,6 +306,9 @@ static void rc_send_sticks_to_baseband(void) {
         for (uint32_t w = 0; w < SPI_WAIT_LIMIT && !UARTE_EVENTS_ENDTX; ++w) { }
         if (!UARTE_EVENTS_ENDTX) return;
         uart_busy = false;
+#ifdef RC_N3_CUSTOM
+        if (!sticks_fresh()) return;
+#endif
     }
 
     uart_txbuf[0] = 0x96u;
@@ -455,6 +466,15 @@ static bool recovery_due(uint32_t previous) {
 /* SPIM0 master: SCK=P0.09 MOSI=P0.06 MISO=P0.05 CSN=P0.10(GPIO) 8Mbps mode0. */
 static void spim0_init(void) {
     SPIM_ENABLE = 0u;
+#ifdef RC_N3_CUSTOM
+    /* Match the stock S0H1 drive on SCK/MOSI. Set idle levels before
+     * enabling the outputs so initialization cannot select the peer. */
+    P0_OUTSET = 1u << CSN_PIN;
+    P0_OUTCLR = (1u << 9) | (1u << 6);
+    P0_PIN_CNF(9) = 0x203u;
+    P0_PIN_CNF(6) = 0x203u;
+    P0_PIN_CNF(5) = 0u;
+#endif
     P0_DIRSET = (1u << CSN_PIN);
     P0_OUTSET = (1u << CSN_PIN);
     SPIM_PSEL_SCK  = 9u;
@@ -521,7 +541,15 @@ static int process_transfer(bool complete) {
         ++fw_entry_tries;
         return 0;
     }
+#ifdef RC_N3_CUSTOM
+    /* If the peripheral never completes a frame, no host command can
+     * reach us. Stop feeding a broken SPI link indefinitely. */
+    static unsigned failures;
+    if (!complete) return ++failures >= 32u;
+    failures = 0;
+#else
     if (!complete) return 0;
+#endif
     probe.pending = rc_q_count = echo_pending = 0;
     ver_pending = false;
     ver_sent = true;

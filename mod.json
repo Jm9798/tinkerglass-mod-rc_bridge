@@ -2,7 +2,7 @@
   "schema": 3,
   "id": "rc_bridge",
   "name": "RC Bridge",
-  "version": "0.4.0",
+  "version": "0.4.1-usb.1",
   "sdk": "^1.1.0",
   "platforms": { "zv902": "1.0.1600" },
   "summary": "Bridge BLE or USB HID controllers to DJI O4/O3 air units and Avata 2.",
@@ -20,12 +20,14 @@
   "default": false,
   "requires": { "core.menu": "^1.0.0", "core.display": "^1.0.0" },
   "capabilities": [
+    "keeps the goggles awake while the USB menu or USB relay is active",
     "connects to a Bluetooth LE HID or USB OTG HID controller",
     "flashes custom RCBR/2.5 firmware or restores the goggles' own verified stock DJI radio firmware onto the Goggles 3 (zv902) nRF52810 co-processor when requested, with DUSS 0x1E07 conflict checks and post-reboot version verification (stock DJI remotes stop working while custom firmware is installed until restored in-app or via DJI Assistant 2)",
     "runs a separate relay program only while RC takeover is switched on, including in live view",
     "draws a live channel display and 5-page Help guide, and reads goggles buttons while open"
   ],
   "build": {
+    "preload": { "src": ["src/power/usb_idle.c"] },
     "bins": {
       "rc_bridge": { "src": ["src/ui/*.c", "src/shared/ble_radio.c", "src/shared/channels.c", "src/shared/config.c", "src/shared/input.c", "src/shared/usb_input.c", "src/shared/nrf_link.c", "src/shared/s2_codec.c", "src/shared/stock_fw.c"], "include": ["src/shared", "src/relay"], "use": ["ui"] },
       "rc_relay": { "src": ["src/relay/*.c", "src/shared/*.c"], "include": ["src/shared"], "use": ["ui"] },

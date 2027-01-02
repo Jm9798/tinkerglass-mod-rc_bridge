@@ -6,6 +6,7 @@ static rc_sender sender;
 static int64_t now;
 static enum { EXPIRES, CLEARED, REPLACED } during_open;
 static bool sent;
+static bool probe_ok = true;
 
 int64_t tgc_mono_ms(void) { return now; }
 void tgc_log(char level, const char *component, const char *fmt, ...) {
@@ -24,6 +25,7 @@ bool rc_nrf_link_open(rc_nrf_link *link) {
 }
 
 bool rc_nrf_link_probe(rc_nrf_link *link) {
+    if (!probe_ok) return false;
     snprintf(link->version, sizeof link->version, "RCBR/2.4");
     return true;
 }
@@ -57,6 +59,13 @@ int main(void) {
         send_loop(&sender);
         assert(sent == (during_open == REPLACED));
     }
+#ifdef RC_N3_CUSTOM
+    during_open = REPLACED;
+    probe_ok = sent = sender.stop = false;
+    send_loop(&sender);
+    assert(!sent && !sender.stop && sender.state == RC_TX_PROBE_FAILED);
+    assert(!sender.fw_version[0]);
+#endif
     pthread_cond_destroy(&sender.cond);
     pthread_mutex_destroy(&sender.mutex);
     puts("RC sender freshness after open OK");
